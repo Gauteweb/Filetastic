@@ -258,6 +258,27 @@ func presentDeletePermanently(_ items: [FileItem]) {
     })
 }
 
+/// Spør før papirkurven tømmes. Er den tom (og vi kan se det), sier vi bare fra.
+@MainActor
+func presentEmptyTrash() {
+    let b = Browser.shared
+    let count = b.trashItemCount()
+    if count == 0 {
+        UIState.shared.toast(L("toast_trash_already_empty"))
+        return
+    }
+    let message = count.map { L("empty_trash_many", $0) } ?? L("empty_trash_unknown")
+    UIState.shared.present(PDialog(L("empty_trash_title"), buttons: [
+        DialogButton(text: L("cancel")) { UIState.shared.dismissDialog() },
+        DialogButton(text: L("empty_trash_confirm"), color: PT.red) {
+            UIState.shared.dismissDialog()
+            b.emptyTrash()
+        },
+    ]) {
+        Text(message).foregroundStyle(PT.text).fixedSize(horizontal: false, vertical: true)
+    })
+}
+
 @MainActor
 func presentInfo(_ item: FileItem) {
     UIState.shared.present(FileInfoDialog(item: item))

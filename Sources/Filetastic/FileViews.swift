@@ -396,8 +396,12 @@ private struct FolderMenu: View {
     private var b: Browser { Browser.shared }
 
     var body: some View {
-        Button(L("menu_new_folder")) { presentNewFolder() }
-        Button(L("menu_paste")) { b.paste(move: false) }
+        if b.url.path == Place.trash.id {
+            Button(L("menu_empty_trash")) { presentEmptyTrash() }
+        } else {
+            Button(L("menu_new_folder")) { presentNewFolder() }
+            Button(L("menu_paste")) { b.paste(move: false) }
+        }
         Divider()
         Button(b.showHidden ? L("hidden_hide") : L("hidden_show")) { b.showHidden.toggle() }
         Menu(L("menu_sort_by")) {

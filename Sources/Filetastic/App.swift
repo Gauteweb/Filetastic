@@ -146,6 +146,8 @@ struct AppCommands: Commands {
                 if let t = editingText { t.deleteToBeginningOfLine(nil) } else { run { $0.trash($0.selectedItems) } }
             }
             .keyboardShortcut(.delete, modifiers: .command)
+            Button(L("menu_empty_trash")) { run { _ in presentEmptyTrash() } }
+                .keyboardShortcut(.delete, modifiers: [.command, .shift])
         }
         CommandGroup(after: .pasteboard) {
             Divider()

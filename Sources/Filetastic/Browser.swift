@@ -596,6 +596,44 @@ final class Browser {
         reload()
     }
 
+    /// Antall objekter i papirkurven, eller nil når macOS ikke gir tilgang (krever Full disktilgang).
+    func trashItemCount() -> Int? {
+        try? fm.contentsOfDirectory(atPath: Place.trash.url.path).filter { $0 != ".DS_Store" }.count
+    }
+
+    /// Ber Finder tømme papirkurven (også på eksterne disker). Det krever ikke Full disktilgang, men macOS spør
+    /// første gang om Filetastic får styre Finder. Spør alltid brukeren først (se presentEmptyTrash).
+    func emptyTrash() {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
+        p.arguments = ["-e", "tell application \"Finder\" to empty trash"]
+        let err = Pipe()
+        p.standardError = err
+        p.standardOutput = FileHandle.nullDevice
+        p.terminationHandler = { proc in
+            let message = String(data: err.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+            let ok = proc.terminationStatus == 0
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    if ok {
+                        UIState.shared.toast(L("toast_trash_emptied"))
+                    } else if message.contains("-1743") || message.contains("-10004") {
+                        UIState.shared.toast(L("error_empty_trash_automation"))
+                    } else {
+                        UIState.shared.toast(message.trimmingCharacters(in: .whitespacesAndNewlines))
+                    }
+                    let b = Browser.shared
+                    if b.url.path == Place.trash.id { b.reload() }
+                }
+            }
+        }
+        do {
+            try p.run()
+        } catch {
+            UIState.shared.toast(error.localizedDescription)
+        }
+    }
+
     private func restore(_ pairs: [(URL, URL)]) {
         var restored: Set<String> = []
         for (original, trashed) in pairs where (try? fm.moveItem(at: trashed, to: original)) != nil {

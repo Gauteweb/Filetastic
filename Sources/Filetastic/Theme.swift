@@ -38,7 +38,7 @@ enum AppTheme: String, CaseIterable, Identifiable {
 
     var id: String { rawValue }
 
-    static func from(_ id: String?) -> AppTheme { AppTheme(rawValue: id ?? "") ?? .green }
+    static func from(_ id: String?) -> AppTheme { AppTheme(rawValue: id ?? "") ?? .blue }
 
     var label: String {
         switch self {
@@ -109,8 +109,8 @@ final class ThemeManager {
         didSet { UserDefaults.standard.set(theme.rawValue, forKey: "theme") }
     }
 
-    /// Bakgrunnsbildet bak vinduet. Skrus av i tema-dialogen; da vises bare temaets bakgrunnsfarge.
-    var showBackgroundImage: Bool = UserDefaults.standard.object(forKey: "show_background_image") as? Bool ?? true {
+    /// Bakgrunnsbildet bak vinduet. Av som standard (da vises bare temaets bakgrunnsfarge); skrus på i tema-dialogen.
+    var showBackgroundImage: Bool = UserDefaults.standard.object(forKey: "show_background_image") as? Bool ?? false {
         didSet { UserDefaults.standard.set(showBackgroundImage, forKey: "show_background_image") }
     }
 

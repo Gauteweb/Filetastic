@@ -375,6 +375,8 @@ private struct SidebarRow: View {
         .help(place.url.path)
         .contextMenu {
             if isTrash {
+                Button(L("menu_empty_trash")) { presentEmptyTrash() }
+                Divider()
                 Button(L("menu_reveal_in_finder")) { NSWorkspace.shared.open(place.url) }
             } else {
                 menu
