@@ -1,0 +1,5 @@
+.build/
+Filetastic.app/
+.DS_Store
+*.xcodeproj/
+.swiftpm/

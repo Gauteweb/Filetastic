@@ -1,0 +1,816 @@
+import AppKit
+import Quartz
+import SwiftUI
+import UniformTypeIdentifiers
+
+enum SortKey: String { case name, modified, size, kind }
+enum ViewMode: String { case list, grid }
+
+/// Feil ved lesing av en mappe.
+struct LoadError: Equatable {
+    let message: String
+    /// macOS nekter tilgang (personvern), og brukeren kan gi den i Systeminnstillinger.
+    let permission: Bool
+
+    init(_ error: Error) {
+        let ns = error as NSError
+        permission = ns.domain == NSCocoaErrorDomain && ns.code == NSFileReadNoPermissionError
+        if permission {
+            message = L("error_no_access")
+        } else if ns.domain == NSCocoaErrorDomain && ns.code == NSFileReadNoSuchFileError {
+            message = L("error_not_found")
+        } else {
+            message = ns.localizedDescription
+        }
+    }
+}
+
+/// Tilstanden i filutforskeren: mappen som vises, historikken (tilbake/fremover), utvalget og innstillingene.
+@MainActor @Observable
+final class Browser {
+    static let shared = Browser()
+
+    private(set) var url: URL
+    private(set) var items: [FileItem] = [] { didSet { recompute() } }
+    /// Filene som vises: uten skjulte (om de er skjult), filtrert og sortert.
+    private(set) var visible: [FileItem] = []
+    private(set) var loadError: LoadError?
+    private(set) var loading = false
+    private(set) var backStack: [URL] = []
+    private(set) var forwardStack: [URL] = []
+    private(set) var freeSpace: Int64?
+    private(set) var volumes: [Place] = Place.volumes()
+
+    var selection: Set<String> = [] {
+        didSet {
+            if selection != oldValue {
+                quickLookReload()
+                updateSelectionSize()
+            }
+        }
+    }
+    /// Samlet størrelse på det som er valgt (mapper telles med alt innhold). nil mens den beregnes eller uten utvalg.
+    private(set) var selectionSize: Int64?
+    /// Mappestørrelsene beregnes i bakgrunnen.
+    private(set) var selectionSizing = false
+    /// Utgangspunktet for ⇧-klikk og ⇧-piltaster.
+    private var anchor: String?
+    /// Sist valgte element (der piltastene fortsetter fra).
+    private var cursor: String?
+
+    var filter = "" { didSet { if filter != oldValue { recompute() } } }
+
+    var sortKey: SortKey { didSet { save(sortKey.rawValue, "sort_key"); recompute() } }
+    var ascending: Bool { didSet { save(ascending, "sort_ascending"); recompute() } }
+    var foldersFirst: Bool { didSet { save(foldersFirst, "folders_first"); recompute() } }
+    var showHidden: Bool {
+        didSet {
+            save(showHidden, "show_hidden")
+            recompute()
+            if !showHidden { selection = selection.filter { p in visible.contains { $0.path == p } } }
+        }
+    }
+    var viewMode: ViewMode { didSet { save(viewMode.rawValue, "view_mode") } }
+    var showSidebar: Bool { didSet { save(showSidebar, "show_sidebar") } }
+    /// Stiene til favorittene i sidepanelet, i rekkefølge.
+    private(set) var favouritePaths: [String] { didSet { save(favouritePaths, "favourites") } }
+
+    /// Signaler til visningene (fokus og rulling).
+    private(set) var focusListTick = 0
+    private(set) var focusAddressTick = 0
+    private(set) var focusFilterTick = 0
+    private(set) var scrollTarget: String?
+    private(set) var scrollTick = 0
+    /// Antall kolonner i symbolvisningen (for piltastene opp og ned).
+    var gridColumns = 1
+
+    @ObservationIgnored private var watcher: DirWatcher?
+    @ObservationIgnored private var loadTask: Task<Void, Never>?
+    @ObservationIgnored private var reloadWork: DispatchWorkItem?
+    @ObservationIgnored private var typeBuffer = ""
+    @ObservationIgnored private var typeTime = Date.distantPast
+    @ObservationIgnored private var volumeObservers: [NSObjectProtocol] = []
+    @ObservationIgnored private var sizeTask: Task<Void, Never>?
+    @ObservationIgnored private var sizeGeneration = 0
+    /// Det størrelsen sist ble regnet ut for (sti, størrelse og endringstid for hvert valgt element).
+    @ObservationIgnored private var sizeSignature: [String] = []
+
+    private init() {
+        let d = UserDefaults.standard
+        sortKey = SortKey(rawValue: d.string(forKey: "sort_key") ?? "") ?? .name
+        ascending = d.object(forKey: "sort_ascending") as? Bool ?? true
+        foldersFirst = d.object(forKey: "folders_first") as? Bool ?? true
+        showHidden = d.bool(forKey: "show_hidden")
+        viewMode = ViewMode(rawValue: d.string(forKey: "view_mode") ?? "") ?? .list
+        showSidebar = d.object(forKey: "show_sidebar") as? Bool ?? true
+        favouritePaths = d.stringArray(forKey: "favourites") ?? Place.builtIn.map(\.id)
+
+        var start = FileManager.default.homeDirectoryForCurrentUser
+        var isDir: ObjCBool = false
+        if let last = d.string(forKey: "last_path"), FileManager.default.fileExists(atPath: last, isDirectory: &isDir), isDir.boolValue {
+            start = URL(fileURLWithPath: last)
+        }
+        url = start.standardizedFileURL
+        load(select: nil)
+
+        let nc = NSWorkspace.shared.notificationCenter
+        for name in [NSWorkspace.didMountNotification, NSWorkspace.didUnmountNotification, NSWorkspace.didRenameVolumeNotification] {
+            volumeObservers.append(nc.addObserver(forName: name, object: nil, queue: .main) { _ in
+                MainActor.assumeIsolated { Browser.shared.volumes = Place.volumes() }
+            })
+        }
+    }
+
+    private func save(_ value: Any, _ key: String) { UserDefaults.standard.set(value, forKey: key) }
+
+    // MARK: Favoritter
+
+    /// Favorittene som finnes på disken (en frakoblet disk eller slettet mappe skjules, men huskes).
+    var favourites: [Place] {
+        favouritePaths
+            .filter { FileManager.default.fileExists(atPath: $0) }
+            .map { Place.favourite(path: $0) }
+    }
+
+    func isFavourite(_ url: URL) -> Bool { favouritePaths.contains(url.standardizedFileURL.path) }
+
+    func addFavourite(_ url: URL) {
+        let p = url.standardizedFileURL.path
+        if !favouritePaths.contains(p) { favouritePaths.append(p) }
+    }
+
+    func removeFavourite(_ url: URL) {
+        let p = url.standardizedFileURL.path
+        favouritePaths.removeAll { $0 == p }
+    }
+
+    func toggleFavourite(_ url: URL) {
+        if isFavourite(url) { removeFavourite(url) } else { addFavourite(url) }
+    }
+
+    // MARK: Navigasjon
+
+    var canGoBack: Bool { !backStack.isEmpty }
+    var canGoForward: Bool { !forwardStack.isEmpty }
+    var canGoUp: Bool { url.path != "/" }
+
+    /// Går til [target]. [select]: velg denne filen når mappen er lest (f.eks. mappen man kom fra).
+    func go(_ target: URL, select: String? = nil) {
+        let t = target.standardizedFileURL
+        if t.path == url.path {
+            if let select { selectOnly(select) }
+            return
+        }
+        backStack.append(url)
+        forwardStack.removeAll()
+        show(t, select: select)
+    }
+
+    func goBack() {
+        guard let prev = backStack.popLast() else { return }
+        forwardStack.append(url)
+        show(prev, select: url.path)
+    }
+
+    func goForward() {
+        guard let next = forwardStack.popLast() else { return }
+        backStack.append(url)
+        show(next, select: url.path)
+    }
+
+    func goUp() {
+        guard canGoUp else { return }
+        go(url.deletingLastPathComponent(), select: url.path)
+    }
+
+    func goHome() { go(FileManager.default.homeDirectoryForCurrentUser) }
+
+    /// Adresselinjen: en mappe åpnes, en fil vises i mappen sin. ~ og relative stier virker.
+    /// Gir false når stien ikke finnes.
+    @discardableResult
+    func goTo(address raw: String) -> Bool {
+        var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if s.isEmpty { return false }
+        if s.hasPrefix("file://"), let u = URL(string: s) { s = u.path }
+        s = (s as NSString).expandingTildeInPath
+        if !s.hasPrefix("/") { s = url.appendingPathComponent(s).path }
+        let target = URL(fileURLWithPath: s).standardizedFileURL
+        var isDir: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: target.path, isDirectory: &isDir) else { return false }
+        let pkg = (try? target.resourceValues(forKeys: [.isPackageKey]).isPackage) ?? false
+        if isDir.boolValue && !pkg {
+            go(target)
+        } else {
+            go(target.deletingLastPathComponent(), select: target.path)
+        }
+        requestListFocus()
+        return true
+    }
+
+    private func show(_ target: URL, select: String?) {
+        url = target.standardizedFileURL
+        filter = ""
+        selection = []
+        anchor = nil
+        cursor = nil
+        load(select: select)
+    }
+
+    func reload() { load(select: nil, keepSelection: true) }
+
+    private func load(select: String?, keepSelection: Bool = false) {
+        loadTask?.cancel()
+        let target = url
+        loading = true
+        if !keepSelection {
+            watcher = DirWatcher(path: target.path) { [weak self] in self?.scheduleReload() }
+            UserDefaults.standard.set(target.path, forKey: "last_path")
+        }
+        loadTask = Task {
+            let result = await Task.detached(priority: .userInitiated) {
+                Result { try FileItem.list(target) }
+            }.value
+            guard !Task.isCancelled, target == self.url else { return }
+            loading = false
+            switch result {
+            case .success(let list):
+                loadError = nil
+                items = list
+            case .failure(let e):
+                items = []
+                loadError = LoadError(e)
+            }
+            if keepSelection {
+                let paths = Set(visible.map(\.path))
+                let kept = selection.filter(paths.contains)
+                if kept != selection { selection = kept }
+                if let s = selection.first, selection.count == 1 { scrollTo(s) }
+            } else if let select, visible.contains(where: { $0.path == select }) {
+                selectOnly(select)
+            }
+            freeSpace = (try? target.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?
+                .volumeAvailableCapacityForImportantUsage
+        }
+    }
+
+    /// Mappen er endret på disken: les den på nytt (litt forsinket, så mange endringer gir én oppdatering).
+    private func scheduleReload() {
+        reloadWork?.cancel()
+        let w = DispatchWorkItem { MainActor.assumeIsolated { Browser.shared.reload() } }
+        reloadWork = w
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: w)
+    }
+
+    private func recompute() {
+        var list = items
+        if !showHidden { list = list.filter { !$0.isHidden } }
+        let f = filter.trimmingCharacters(in: .whitespaces)
+        if !f.isEmpty { list = list.filter { $0.name.localizedCaseInsensitiveContains(f) } }
+        let key = sortKey, asc = ascending, ff = foldersFirst
+        list.sort { a, b in
+            if ff && a.isFolder != b.isFolder { return a.isFolder }
+            let r: ComparisonResult
+            switch key {
+            case .name: r = a.name.localizedStandardCompare(b.name)
+            case .modified: r = compare(a.modified ?? .distantPast, b.modified ?? .distantPast)
+            case .size: r = compare(a.size ?? -1, b.size ?? -1)
+            case .kind: r = a.kind.localizedStandardCompare(b.kind)
+            }
+            if r == .orderedSame { return a.name.localizedStandardCompare(b.name) == .orderedAscending }
+            return asc ? r == .orderedAscending : r == .orderedDescending
+        }
+        visible = list
+        // Utvalget kan bli synlig først etter at mappen er lest, og filer kan endre seg
+        updateSelectionSize(onlyIfChanged: true)
+    }
+
+    func setSort(_ key: SortKey) {
+        if sortKey == key { ascending.toggle() } else { sortKey = key; ascending = key == .name || key == .kind }
+    }
+
+    // MARK: Fokus og rulling
+
+    func requestListFocus() { focusListTick += 1 }
+    func focusAddress() { focusAddressTick += 1 }
+    func focusFilter() { focusFilterTick += 1 }
+
+    private func scrollTo(_ path: String) {
+        scrollTarget = path
+        scrollTick += 1
+    }
+
+    // MARK: Utvalg
+
+    var selectedItems: [FileItem] { visible.filter { selection.contains($0.path) } }
+
+    /// Regner ut størrelsen på utvalget. Filer er kjent fra før; mapper gås gjennom i bakgrunnen,
+    /// og en pågående beregning avbrytes når utvalget endres.
+    private func updateSelectionSize(onlyIfChanged: Bool = false) {
+        let items = selectedItems
+        let signature = items.map { "\($0.path)|\($0.size ?? -1)|\($0.modified?.timeIntervalSince1970 ?? 0)" }
+        if onlyIfChanged && signature == sizeSignature { return }
+        sizeSignature = signature
+        sizeTask?.cancel()
+        sizeGeneration += 1
+        let fileTotal = items.compactMap(\.size).reduce(0, +)
+        let dirs = items.filter { $0.size == nil }.map(\.url)
+        guard !items.isEmpty else {
+            selectionSize = nil
+            selectionSizing = false
+            return
+        }
+        guard !dirs.isEmpty else {
+            selectionSize = fileTotal
+            selectionSizing = false
+            return
+        }
+        selectionSize = nil
+        selectionSizing = true
+        let generation = sizeGeneration
+        sizeTask = Task.detached(priority: .utility) {
+            var total = fileTotal
+            for d in dirs {
+                if Task.isCancelled { return }
+                total += directorySize(d).bytes
+            }
+            if Task.isCancelled { return }
+            await MainActor.run { [total] in
+                let b = Browser.shared
+                guard b.sizeGeneration == generation else { return }
+                b.selectionSize = total
+                b.selectionSizing = false
+            }
+        }
+    }
+
+    /// Elementene en handling i høyreklikkmenyen gjelder: hele utvalget hvis [item] er med i det.
+    func targets(for item: FileItem) -> [FileItem] {
+        selection.contains(item.path) ? selectedItems : [item]
+    }
+
+    func selectOnly(_ path: String) {
+        selection = [path]
+        anchor = path
+        cursor = path
+        scrollTo(path)
+    }
+
+    func selectAll() { selection = Set(visible.map(\.path)) }
+
+    func clearSelection() {
+        selection = []
+        anchor = nil
+        cursor = nil
+        requestListFocus()
+    }
+
+    /// Klikk på en fil: ⌘ legger til/fjerner, ⇧ velger et område, dobbeltklikk åpner.
+    func click(_ item: FileItem) {
+        requestListFocus()
+        let event = NSApp.currentEvent
+        let mods = event?.modifierFlags ?? []
+        if (event?.clickCount ?? 1) >= 2 && !mods.contains(.command) && !mods.contains(.shift) {
+            open([item])
+            return
+        }
+        if mods.contains(.command) {
+            if selection.contains(item.path) { selection.remove(item.path) } else { selection.insert(item.path) }
+            anchor = item.path
+        } else if mods.contains(.shift), let a = anchor,
+                  let i = visible.firstIndex(where: { $0.path == a }),
+                  let j = visible.firstIndex(where: { $0.path == item.path }) {
+            selection = Set(visible[min(i, j)...max(i, j)].map(\.path))
+        } else {
+            selection = [item.path]
+            anchor = item.path
+        }
+        cursor = item.path
+    }
+
+    /// Piltastene: flytt utvalget [delta] plasser (⇧ utvider det).
+    func moveSelection(_ delta: Int, extend: Bool) {
+        guard !visible.isEmpty else { return }
+        let current = cursor.flatMap { c in visible.firstIndex { $0.path == c } }
+        let next: Int
+        if let current {
+            next = min(max(current + delta, 0), visible.count - 1)
+        } else {
+            next = delta > 0 ? 0 : visible.count - 1
+        }
+        let path = visible[next].path
+        if extend, let a = anchor, let i = visible.firstIndex(where: { $0.path == a }) {
+            selection = Set(visible[min(i, next)...max(i, next)].map(\.path))
+            cursor = path
+            scrollTo(path)
+        } else {
+            selectOnly(path)
+        }
+    }
+
+    func selectEdge(last: Bool) {
+        guard let item = last ? visible.last : visible.first else { return }
+        selectOnly(item.path)
+    }
+
+    /// Skriv de første bokstavene i et navn for å hoppe dit (som i Finder).
+    func typeSelect(_ chars: String) {
+        let now = Date()
+        if now.timeIntervalSince(typeTime) > 1 { typeBuffer = "" }
+        typeTime = now
+        typeBuffer += chars.lowercased()
+        let prefix = typeBuffer
+        if let hit = visible.first(where: { $0.name.lowercased().hasPrefix(prefix) }) {
+            selectOnly(hit.path)
+        } else if let hit = visible.first(where: { $0.name.lowercased() >= prefix }) {
+            selectOnly(hit.path)
+        }
+    }
+
+    // MARK: Åpne
+
+    /// Mapper åpnes i Filetastic, filer og programmer med standardprogrammet.
+    func open(_ list: [FileItem]) {
+        var folder: FileItem?
+        for item in list {
+            if item.isFolder {
+                if folder == nil { folder = item }
+            } else {
+                NSWorkspace.shared.open(item.url)
+            }
+        }
+        if let folder { go(folder.url) }
+    }
+
+    func openSelection() { open(selectedItems) }
+
+    func open(_ items: [FileItem], with app: URL) {
+        NSWorkspace.shared.open(items.map(\.url), withApplicationAt: app, configuration: NSWorkspace.OpenConfiguration())
+    }
+
+    func revealInFinder(_ items: [FileItem]) {
+        if items.isEmpty {
+            NSWorkspace.shared.open(url)
+        } else {
+            NSWorkspace.shared.activateFileViewerSelecting(items.map(\.url))
+        }
+    }
+
+    func openInTerminal(_ folder: URL) {
+        guard let terminal = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.Terminal") else { return }
+        NSWorkspace.shared.open([folder], withApplicationAt: terminal, configuration: NSWorkspace.OpenConfiguration())
+    }
+
+    /// Tabby-appen, om den er installert.
+    var tabbyApp: URL? { NSWorkspace.shared.urlForApplication(withBundleIdentifier: "org.tabby") }
+
+    /// Åpner et skall i [folder] i Tabby. Tabby tar ikke imot mapper som dokumenter, så vi bruker
+    /// kommandolinjen («tabby open <mappe>»). En ny instans sender argumentene videre til Tabby om den allerede kjører.
+    func openInTabby(_ folder: URL) {
+        guard let tabby = tabbyApp else { return }
+        let config = NSWorkspace.OpenConfiguration()
+        config.arguments = ["open", folder.path]
+        config.createsNewApplicationInstance = true
+        NSWorkspace.shared.openApplication(at: tabby, configuration: config)
+    }
+
+    /// Claude Code-kommandoen, om den er installert. Apper startet fra Finder får ikke brukerens PATH,
+    /// så vi ser etter de vanlige installasjonsstedene.
+    var claudeCLI: String? {
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        return [
+            "\(home)/.local/bin/claude",
+            "\(home)/.claude/local/claude",
+            "/opt/homebrew/bin/claude",
+            "/usr/local/bin/claude",
+            "\(home)/.npm-global/bin/claude",
+        ].first { FileManager.default.isExecutableFile(atPath: $0) }
+    }
+
+    /// Starter Claude Code i [folder]: i en ny Tabby-fane om Tabby er installert, ellers i et nytt Terminal-vindu.
+    /// Vi lager et lite .command-skript som terminalen kjører (Terminal krever da ingen automasjonstillatelse, og Tabby
+    /// kjører .command-filer gitt på kommandolinjen uten å spørre). Skriptet sletter seg selv, og når Claude avsluttes
+    /// står skallet igjen i mappen.
+    func openInClaude(_ folder: URL) {
+        guard let claude = claudeCLI else { return }
+        let tabby = tabbyApp
+        let terminal = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.Terminal")
+        guard tabby != nil || terminal != nil else { return }
+        func quote(_ s: String) -> String { "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'" }
+        let script = """
+        #!/bin/sh
+        rm -f -- "$0"
+        cd \(quote(folder.path)) || exit 1
+        clear
+        \(quote(claude))
+        exec "${SHELL:-/bin/zsh}" -l
+
+        """
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("filetastic-claude-\(UUID().uuidString).command")
+        do {
+            try script.write(to: file, atomically: true, encoding: .utf8)
+            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: file.path)
+        } catch {
+            NSSound.beep()
+            return
+        }
+        if let tabby {
+            let config = NSWorkspace.OpenConfiguration()
+            config.arguments = [file.path]
+            config.createsNewApplicationInstance = true
+            NSWorkspace.shared.openApplication(at: tabby, configuration: config)
+        } else if let terminal {
+            NSWorkspace.shared.open([file], withApplicationAt: terminal, configuration: NSWorkspace.OpenConfiguration())
+        }
+    }
+
+    // MARK: Quick Look
+
+    var previewURLs: [URL] { selectedItems.map(\.url) }
+
+    func toggleQuickLook() {
+        guard let panel = QLPreviewPanel.shared() else { return }
+        if QLPreviewPanel.sharedPreviewPanelExists() && panel.isVisible {
+            panel.orderOut(nil)
+        } else if !selection.isEmpty {
+            panel.makeKeyAndOrderFront(nil)
+            panel.reloadData()
+        }
+    }
+
+    private func quickLookReload() {
+        if QLPreviewPanel.sharedPreviewPanelExists(), let p = QLPreviewPanel.shared(), p.isVisible {
+            p.reloadData()
+        }
+    }
+
+    // MARK: Endringer
+
+    private var fm: FileManager { FileManager.default }
+
+    private func registerUndo(_ name: String, _ action: @escaping @MainActor (Browser) -> Void) {
+        guard let um = NSApp.keyWindow?.undoManager ?? NSApp.mainWindow?.undoManager else { return }
+        um.registerUndo(withTarget: self) { b in MainActor.assumeIsolated { action(b) } }
+        um.setActionName(name)
+    }
+
+    func trash(_ list: [FileItem]) { trash(urls: list.map(\.url)) }
+
+    func trash(urls list: [URL]) {
+        guard !list.isEmpty else { return }
+        var moved: [(URL, URL)] = []
+        var failed: String?
+        for url in list {
+            var result: NSURL?
+            do {
+                try fm.trashItem(at: url, resultingItemURL: &result)
+                if let r = result as URL? { moved.append((url, r)) }
+            } catch {
+                failed = error.localizedDescription
+            }
+        }
+        if !moved.isEmpty {
+            registerUndo(L("undo_trash")) { $0.restore(moved) }
+            UIState.shared.toast(Lp("toast_trashed", moved.count))
+        }
+        if let failed { UIState.shared.toast(failed) }
+        selection = []
+        reload()
+    }
+
+    /// Sletter for godt, uten papirkurven. Spør alltid først (se presentDeletePermanently).
+    func deletePermanently(_ list: [FileItem]) {
+        guard !list.isEmpty else { return }
+        var deleted = 0
+        var failed: String?
+        for item in list {
+            do {
+                try fm.removeItem(at: item.url)
+                deleted += 1
+            } catch {
+                failed = error.localizedDescription
+            }
+        }
+        if deleted > 0 { UIState.shared.toast(Lp("toast_deleted", deleted)) }
+        if let failed { UIState.shared.toast(failed) }
+        selection = []
+        reload()
+    }
+
+    private func restore(_ pairs: [(URL, URL)]) {
+        var restored: Set<String> = []
+        for (original, trashed) in pairs where (try? fm.moveItem(at: trashed, to: original)) != nil {
+            restored.insert(original.standardizedFileURL.path)
+        }
+        selection = restored
+        reload()
+    }
+
+    /// Gir en feilmelding, eller nil når navnet ble endret.
+    func rename(_ item: FileItem, to newName: String) -> String? {
+        let name = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, !name.contains("/"), !name.contains(":") else { return L("error_invalid_name") }
+        if name == item.name { return nil }
+        let dest = item.url.deletingLastPathComponent().appendingPathComponent(name)
+        if fm.fileExists(atPath: dest.path) && name.lowercased() != item.name.lowercased() {
+            return L("error_name_taken", name)
+        }
+        do {
+            try fm.moveItem(at: item.url, to: dest)
+        } catch {
+            return error.localizedDescription
+        }
+        let original = item.url
+        registerUndo(L("undo_rename")) { b in
+            if (try? FileManager.default.moveItem(at: dest, to: original)) != nil {
+                b.selection = [original.path]
+                b.reload()
+            }
+        }
+        selection = [dest.standardizedFileURL.path]
+        anchor = selection.first
+        cursor = anchor
+        reload()
+        return nil
+    }
+
+    /// Gir en feilmelding, eller nil når mappen ble laget.
+    func createFolder(named raw: String) -> String? {
+        let name = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, !name.contains("/"), !name.contains(":") else { return L("error_invalid_name") }
+        let dest = url.appendingPathComponent(name)
+        if fm.fileExists(atPath: dest.path) { return L("error_name_taken", name) }
+        do {
+            try fm.createDirectory(at: dest, withIntermediateDirectories: false)
+        } catch {
+            return error.localizedDescription
+        }
+        registerUndo(L("undo_new_folder")) { b in
+            try? FileManager.default.trashItem(at: dest, resultingItemURL: nil)
+            b.reload()
+        }
+        selection = [dest.standardizedFileURL.path]
+        anchor = selection.first
+        cursor = anchor
+        reload()
+        return nil
+    }
+
+    func duplicate(_ list: [FileItem]) {
+        var created: Set<String> = []
+        for item in list {
+            let dest = uniqueURL(in: item.url.deletingLastPathComponent(), name: item.name, copy: true)
+            do {
+                try fm.copyItem(at: item.url, to: dest)
+                created.insert(dest.standardizedFileURL.path)
+            } catch {
+                UIState.shared.toast(error.localizedDescription)
+            }
+        }
+        if !created.isEmpty { selection = created }
+        reload()
+    }
+
+    // MARK: Utklippstavle, dra og slipp
+
+    func copyToPasteboard(_ list: [FileItem]) {
+        guard !list.isEmpty else { return }
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        pb.writeObjects(list.map { $0.url as NSURL })
+        UIState.shared.toast(Lp("toast_copied_files", list.count))
+    }
+
+    func copyPaths(_ list: [FileItem]) {
+        let paths = list.isEmpty ? [url.path] : list.map(\.path)
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        pb.setString(paths.joined(separator: "\n"), forType: .string)
+        UIState.shared.toast(paths.count == 1 ? L("toast_path_copied") : Lp("toast_paths_copied", paths.count))
+    }
+
+    /// Limer inn filene på utklippstavlen i mappen som vises. [move]: flytt i stedet for å kopiere (⌥⌘V).
+    func paste(move: Bool) {
+        let urls = NSPasteboard.general.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+        if urls.isEmpty { NSSound.beep(); return }
+        transfer(urls, to: url, move: move)
+    }
+
+    /// Filer som slippes på en mappe: flyttes på samme disk, kopieres til en annen disk. ⌥ kopierer alltid.
+    func drop(_ providers: [NSItemProvider], into dest: URL) -> Bool {
+        let copyKey = NSEvent.modifierFlags.contains(.option)
+        return loadURLs(providers) { urls in
+            let destVolume = (try? dest.resourceValues(forKeys: [.volumeIdentifierKey]))?.volumeIdentifier as? NSObject
+            let sameVolume = urls.allSatisfy {
+                let v = (try? $0.resourceValues(forKeys: [.volumeIdentifierKey]))?.volumeIdentifier as? NSObject
+                return v != nil && v == destVolume
+            }
+            Browser.shared.transfer(urls, to: dest, move: sameVolume && !copyKey)
+        }
+    }
+
+    /// Filer sluppet på papirkurven i sidepanelet flyttes dit (kan angres med ⌘Z).
+    func dropToTrash(_ providers: [NSItemProvider]) -> Bool {
+        loadURLs(providers) { Browser.shared.trash(urls: $0) }
+    }
+
+    /// Henter fil-URL-ene fra et slipp og kaller [done] på hovedtråden (ikke om slippet var tomt).
+    private func loadURLs(_ providers: [NSItemProvider], done: @escaping @MainActor ([URL]) -> Void) -> Bool {
+        let group = DispatchGroup()
+        let lock = NSLock()
+        nonisolated(unsafe) var urls: [URL] = []
+        for p in providers where p.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
+            group.enter()
+            _ = p.loadObject(ofClass: NSURL.self) { obj, _ in
+                if let u = obj as? URL {
+                    lock.lock()
+                    urls.append(u)
+                    lock.unlock()
+                }
+                group.leave()
+            }
+        }
+        group.notify(queue: .main) {
+            MainActor.assumeIsolated {
+                guard !urls.isEmpty else { return }
+                done(urls)
+            }
+        }
+        return true
+    }
+
+    func dragProvider(_ item: FileItem) -> NSItemProvider {
+        NSItemProvider(object: item.url as NSURL)
+    }
+
+    /// Kopierer eller flytter filer til [dest] i bakgrunnen. Navn som finnes fra før får et tall eller «kopi».
+    func transfer(_ sources: [URL], to dest: URL, move: Bool) {
+        let destPath = dest.standardizedFileURL.path
+        let list = sources.map(\.standardizedFileURL).filter { s in
+            // Ikke inn i seg selv, og flytting til mappen filen allerede ligger i gjør ingenting
+            if destPath == s.path || destPath.hasPrefix(s.path + "/") { return false }
+            if move && s.deletingLastPathComponent().path == destPath { return false }
+            return true
+        }
+        guard !list.isEmpty else { return }
+        Task {
+            let (done, errors) = await Task.detached(priority: .userInitiated) { () -> ([String], [String]) in
+                var done: [String] = []
+                var errors: [String] = []
+                let fm = FileManager.default
+                for s in list {
+                    let sameFolder = s.deletingLastPathComponent().path == destPath
+                    let target = uniqueURL(in: dest, name: s.lastPathComponent, copy: sameFolder)
+                    do {
+                        if move { try fm.moveItem(at: s, to: target) } else { try fm.copyItem(at: s, to: target) }
+                        done.append(target.standardizedFileURL.path)
+                    } catch {
+                        errors.append(error.localizedDescription)
+                    }
+                }
+                return (done, errors)
+            }.value
+            if destPath == url.path {
+                selection = Set(done)
+                reload()
+            }
+            if let e = errors.first {
+                UIState.shared.toast(e)
+            } else if !done.isEmpty {
+                UIState.shared.toast(Lp(move ? "toast_moved" : "toast_copied", done.count))
+            }
+        }
+    }
+
+    // MARK: Disker
+
+    func eject(_ place: Place) {
+        do {
+            try NSWorkspace.shared.unmountAndEjectDevice(at: place.url)
+            if url.path.hasPrefix(place.id) { goHome() }
+        } catch {
+            UIState.shared.toast(error.localizedDescription)
+        }
+    }
+}
+
+private func compare<T: Comparable>(_ a: T, _ b: T) -> ComparisonResult {
+    a < b ? .orderedAscending : a > b ? .orderedDescending : .orderedSame
+}
+
+/// Følger med på endringer i en mappe (nye, slettede og omdøpte filer).
+final class DirWatcher {
+    private let source: DispatchSourceFileSystemObject
+
+    init?(path: String, onChange: @escaping @MainActor () -> Void) {
+        let fd = open(path, O_EVTONLY)
+        guard fd >= 0 else { return nil }
+        source = DispatchSource.makeFileSystemObjectSource(
+            fileDescriptor: fd, eventMask: [.write, .rename, .delete, .link, .attrib], queue: .main
+        )
+        source.setEventHandler { MainActor.assumeIsolated { onChange() } }
+        source.setCancelHandler { close(fd) }
+        source.resume()
+    }
+
+    deinit { source.cancel() }
+}

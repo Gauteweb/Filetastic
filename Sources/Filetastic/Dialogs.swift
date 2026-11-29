@@ -1,0 +1,370 @@
+import AppKit
+import SwiftUI
+
+@MainActor
+struct DialogButton {
+    let text: String
+    var color: Color? = nil
+    var enabled = true
+    let action: () -> Void
+
+    static func close(_ text: String = L("close")) -> DialogButton {
+        DialogButton(text: text) { UIState.shared.dismissDialog() }
+    }
+}
+
+private struct HeightKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
+}
+
+/// Rullbart område som er akkurat så høyt som innholdet, men ikke høyere enn [maxHeight].
+struct AutoHeightScroll<Content: View>: View {
+    var maxHeight: CGFloat = 520
+    @ViewBuilder let content: Content
+    @ViewState private var height: CGFloat = 0
+
+    var body: some View {
+        ScrollView {
+            content
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(GeometryReader { g in Color.clear.preference(key: HeightKey.self, value: g.size.height) })
+        }
+        .scrollContentBackground(.hidden)
+        .frame(height: min(max(height, 1), maxHeight))
+        .onPreferenceChange(HeightKey.self) { height = $0 }
+    }
+}
+
+/// Dialog i temaets stil: flate med tynn kantlinje, tittel i overskriftsfargen og tekstknapper nederst.
+struct PDialog<Content: View>: View {
+    let title: String
+    var buttons: [DialogButton]
+    var width: CGFloat = 420
+    @ViewBuilder let content: Content
+
+    init(_ title: String, buttons: [DialogButton], width: CGFloat = 420, @ViewBuilder content: () -> Content) {
+        self.title = title
+        self.buttons = buttons
+        self.width = width
+        self.content = content()
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text(title)
+                .font(.system(size: 20, weight: .bold))
+                .foregroundStyle(PT.topBarText)
+                .lineLimit(2)
+                .truncationMode(.middle)
+            AutoHeightScroll { content }
+            HStack(spacing: 4) {
+                Spacer()
+                ForEach(Array(buttons.enumerated()), id: \.offset) { _, b in
+                    PTextButton(text: b.text, color: b.color, enabled: b.enabled, action: b.action)
+                }
+            }
+        }
+        .font(.system(size: PF.body))
+        .padding(22)
+        .frame(width: width)
+        .background(PT.fg)
+        .pBorder(PT.border)
+    }
+}
+
+// MARK: - Tema
+
+/// Velg fargetema (de samme fem som i FediMactastic). Temaet tas i bruk med en gang og huskes.
+struct ThemePickerDialog: View {
+    var body: some View {
+        PDialog(L("theme_title"), buttons: [.close()]) {
+            VStack(spacing: 8) {
+                ForEach(AppTheme.allCases) { theme in
+                    let active = theme == ThemeManager.shared.theme
+                    HStack(spacing: 12) {
+                        swatch(theme.colors)
+                        Text(theme.label)
+                            .fontWeight(active ? .bold : .regular)
+                            .foregroundStyle(PT.text)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        if active {
+                            Image(systemName: "checkmark").font(.system(size: 16, weight: .bold)).foregroundStyle(PT.topBarText)
+                        }
+                    }
+                    .padding(8)
+                    .pBorder(active ? PT.border : PT.border.opacity(0.35))
+                    .contentShape(Rectangle())
+                    .onTapGesture { ThemeManager.shared.theme = theme }
+                }
+            }
+            BackgroundImageToggle().padding(.top, 8)
+            FontSizeSlider()
+        }
+    }
+
+    /// Liten forhåndsvisning av et tema: bakgrunn med en flate, en knapp og overskriftsfargen.
+    private func swatch(_ c: PtColors) -> some View {
+        HStack(spacing: 4) {
+            ForEach([c.fg, c.link, c.topBarText], id: \.argb) { fill in
+                Rectangle().fill(fill.color).frame(width: 14, height: 14).pBorder(c.border.color)
+            }
+        }
+        .padding(6)
+        .background(c.bg.color)
+        .pBorder(c.border.color)
+    }
+}
+
+/// Bryter for bakgrunnsbildet. Endringen vises med en gang bak dialogen.
+private struct BackgroundImageToggle: View {
+    var body: some View {
+        let tm = ThemeManager.shared
+        VStack(alignment: .leading, spacing: 8) {
+            PDivider(color: PT.border.opacity(0.5))
+            HStack {
+                Text(L("show_background_image")).bold().foregroundStyle(PT.text)
+                Spacer()
+                Toggle(L("show_background_image"), isOn: Binding(get: { tm.showBackgroundImage }, set: { tm.showBackgroundImage = $0 }))
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+                    .tint(PT.link)
+            }
+        }
+    }
+}
+
+/// Glider for tekststørrelsen i fillisten. Endringen vises med en gang bak dialogen.
+private struct FontSizeSlider: View {
+    var body: some View {
+        let tm = ThemeManager.shared
+        let scale = Binding(get: { tm.fontScale }, set: { tm.fontScale = ($0 * 20).rounded() / 20 })
+        VStack(alignment: .leading, spacing: 8) {
+            PDivider(color: PT.border.opacity(0.5))
+            HStack {
+                Text(L("font_size")).bold().foregroundStyle(PT.text)
+                Spacer()
+                Text("\(Int((tm.fontScale * 100).rounded())) %").foregroundStyle(PT.muted).monospacedDigit()
+            }
+            HStack(spacing: 10) {
+                Text("A").font(.system(size: 12, weight: .semibold)).foregroundStyle(PT.link)
+                Slider(value: scale, in: ThemeManager.fontScaleRange, step: 0.05)
+                    .tint(PT.link)
+                Text("A").font(.system(size: 20, weight: .semibold)).foregroundStyle(PT.link)
+            }
+            HStack {
+                Spacer()
+                PTextButton(text: L("font_reset"), enabled: tm.fontScale != 1) { tm.fontScale = 1 }
+            }
+        }
+    }
+}
+
+// MARK: - Om
+
+struct AboutDialog: View {
+    var body: some View {
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "–"
+        PDialog(L("app_name"), buttons: [.close()]) {
+            VStack(alignment: .leading, spacing: 12) {
+                Text(L("about_text")).foregroundStyle(PT.text).fixedSize(horizontal: false, vertical: true)
+                Text(L("about_version", version)).foregroundStyle(PT.text)
+                Text("Copyright © 2026 Gaute Holmin. GPL-3.0-or-later.").foregroundStyle(PT.muted).font(.system(size: PF.small))
+            }
+        }
+    }
+}
+
+// MARK: - Navn (endre navn, ny mappe)
+
+/// Dialog med ett navnefelt. [onSubmit] gir en feilmelding, eller nil når det gikk bra.
+private struct NameDialog: View {
+    let title: String
+    let initial: String
+    let confirm: String
+    let onSubmit: (String) -> String?
+    @ViewState private var text = ""
+    @ViewState private var error: String?
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        PDialog(title, buttons: [
+            DialogButton(text: L("cancel")) { UIState.shared.dismissDialog() },
+            DialogButton(text: confirm, enabled: !text.trimmingCharacters(in: .whitespaces).isEmpty) { submit() },
+        ]) {
+            VStack(alignment: .leading, spacing: 8) {
+                PField(placeholder: L("name"), text: $text, onSubmit: submit, focused: $focused)
+                if let error {
+                    Text(error).foregroundStyle(PT.red).font(.system(size: PF.small)).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .padding(1)
+        }
+        .onAppear {
+            text = initial
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+                focused = true
+                selectBaseName()
+            }
+        }
+    }
+
+    /// Marker navnet uten filendelsen, som i Finder.
+    private func selectBaseName() {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+            guard let tv = NSApp.keyWindow?.firstResponder as? NSTextView else { return }
+            let ext = (initial as NSString).pathExtension
+            let len = ext.isEmpty ? (initial as NSString).length : (initial as NSString).length - (ext as NSString).length - 1
+            tv.setSelectedRange(NSRange(location: 0, length: max(0, len)))
+        }
+    }
+
+    private func submit() {
+        if let e = onSubmit(text) {
+            error = e
+        } else {
+            UIState.shared.dismissDialog()
+        }
+    }
+}
+
+@MainActor
+func presentRename(_ item: FileItem) {
+    UIState.shared.present(NameDialog(title: L("rename_title"), initial: item.name, confirm: L("rename_confirm")) {
+        Browser.shared.rename(item, to: $0)
+    })
+}
+
+@MainActor
+func presentNewFolder() {
+    UIState.shared.present(NameDialog(title: L("new_folder_title"), initial: L("new_folder_default"), confirm: L("new_folder_confirm")) {
+        Browser.shared.createFolder(named: $0)
+    })
+}
+
+/// Spør før filer slettes permanent (⇧⌦). Escape eller «Avbryt» lar filene være.
+@MainActor
+func presentDeletePermanently(_ items: [FileItem]) {
+    guard !items.isEmpty else { return }
+    let message = items.count == 1 ? L("delete_one", items[0].name) : L("delete_many", items.count)
+    UIState.shared.present(PDialog(L("delete_title"), buttons: [
+        DialogButton(text: L("cancel")) { UIState.shared.dismissDialog() },
+        DialogButton(text: L("delete_confirm"), color: PT.red) {
+            UIState.shared.dismissDialog()
+            Browser.shared.deletePermanently(items)
+        },
+    ]) {
+        Text(message).foregroundStyle(PT.text).fixedSize(horizontal: false, vertical: true)
+    })
+}
+
+@MainActor
+func presentInfo(_ item: FileItem) {
+    UIState.shared.present(FileInfoDialog(item: item))
+}
+
+// MARK: - Info
+
+private struct FileInfoDialog: View {
+    let item: FileItem
+    @ViewState private var total: (bytes: Int64, files: Int)?
+
+    var body: some View {
+        PDialog(item.name, buttons: [
+            DialogButton(text: L("menu_copy_path")) { Browser.shared.copyPaths([item]) },
+            DialogButton(text: L("menu_reveal_in_finder")) { Browser.shared.revealInFinder([item]) },
+            .close(),
+        ], width: 500) {
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(spacing: 14) {
+                    FileIcon(item: item, size: 64, thumbnail: true)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(item.name).font(.system(size: PF.title, weight: .semibold)).foregroundStyle(PT.text)
+                            .textSelection(.enabled)
+                        Text(item.kind).foregroundStyle(PT.muted)
+                    }
+                }
+                PDivider(color: PT.border.opacity(0.5))
+                Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 14, verticalSpacing: 7) {
+                    row(L("info_size"), sizeText)
+                    row(L("info_where"), item.url.deletingLastPathComponent().path)
+                    if item.isSymlink {
+                        row(L("info_target"), (try? FileManager.default.destinationOfSymbolicLink(atPath: item.path)) ?? "–")
+                    }
+                    row(L("info_created"), formatDate(item.created))
+                    row(L("info_modified"), formatDate(item.modified))
+                    row(L("info_permissions"), permissionsText(item.path))
+                    row(L("info_hidden"), item.isHidden ? L("yes") : L("no"))
+                }
+            }
+        }
+        .task {
+            guard item.isFolder || item.isPackage else { return }
+            let url = item.url
+            async let result = Task.detached(priority: .utility) { directorySize(url) }.value
+            total = await result
+        }
+    }
+
+    private var sizeText: String {
+        if let s = item.size { return "\(formatBytes(s)) (\(s.formatted()) " + L("bytes") + ")" }
+        guard let total else { return L("info_counting") }
+        return formatBytes(total.bytes) + "  ·  " + Lp("info_files", total.files)
+    }
+
+    private func row(_ label: String, _ value: String) -> some View {
+        GridRow {
+            Text(label).foregroundStyle(PT.muted).gridColumnAlignment(.trailing)
+            Text(value).foregroundStyle(PT.text).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
+// MARK: - Åpne med
+
+/// Programmene som kan åpne filen, med standardprogrammet først.
+struct OpenWithDialog: View {
+    let items: [FileItem]
+
+    var body: some View {
+        let first = items.first?.url
+        let standard = first.flatMap { NSWorkspace.shared.urlForApplication(toOpen: $0) }
+        let apps = first.map { NSWorkspace.shared.urlsForApplications(toOpen: $0) } ?? []
+        let ordered = (standard.map { [$0] } ?? []) + apps.filter { $0 != standard }
+        PDialog(L("menu_open_with"), buttons: [.close(L("cancel"))]) {
+            VStack(spacing: 4) {
+                if ordered.isEmpty {
+                    Text(L("open_with_none")).foregroundStyle(PT.muted)
+                }
+                ForEach(ordered, id: \.self) { app in
+                    AppRow(app: app, isDefault: app == standard) {
+                        UIState.shared.dismissDialog()
+                        Browser.shared.open(items, with: app)
+                    }
+                }
+            }
+        }
+    }
+
+    private struct AppRow: View {
+        let app: URL
+        let isDefault: Bool
+        let action: () -> Void
+        @ViewState private var hover = false
+
+        var body: some View {
+            HStack(spacing: 10) {
+                Image(nsImage: IconCache.icon(app.path)).resizable().frame(width: 24, height: 24)
+                Text(FileManager.default.displayName(atPath: app.path)).foregroundStyle(PT.text)
+                if isDefault { Text(L("open_with_default")).foregroundStyle(PT.muted) }
+                Spacer()
+            }
+            .padding(6)
+            .background(hover ? PT.pressedBg : Color.clear)
+            .pBorder(hover ? PT.pressedBorder : Color.clear)
+            .contentShape(Rectangle())
+            .onHover { hover = $0 }
+            .onTapGesture(perform: action)
+        }
+    }
+}

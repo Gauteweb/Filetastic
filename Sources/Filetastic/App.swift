@@ -1,0 +1,339 @@
+import AppKit
+import Quartz
+import SwiftUI
+
+/// Programobjektet. Det ligger alltid i responder-kjeden, så det styrer Quick Look-panelet (mellomrom).
+/// Navnet står som NSPrincipalClass i Info.plist.
+@objc(FiletasticApplication)
+final class FiletasticApplication: NSApplication, QLPreviewPanelDataSource, QLPreviewPanelDelegate {
+    override func acceptsPreviewPanelControl(_ panel: QLPreviewPanel!) -> Bool { true }
+
+    override func beginPreviewPanelControl(_ panel: QLPreviewPanel!) {
+        panel.dataSource = self
+        panel.delegate = self
+    }
+
+    override func endPreviewPanelControl(_ panel: QLPreviewPanel!) {
+        panel.dataSource = nil
+        panel.delegate = nil
+    }
+
+    func numberOfPreviewItems(in panel: QLPreviewPanel!) -> Int {
+        MainActor.assumeIsolated { Browser.shared.previewURLs.count }
+    }
+
+    func previewPanel(_ panel: QLPreviewPanel!, previewItemAt index: Int) -> QLPreviewItem! {
+        MainActor.assumeIsolated {
+            let urls = Browser.shared.previewURLs
+            return urls.indices.contains(index) ? urls[index] as NSURL : nil
+        }
+    }
+
+    /// Piltastene i Quick Look-panelet blar i fillisten, som i Finder.
+    func previewPanel(_ panel: QLPreviewPanel!, handle event: NSEvent!) -> Bool {
+        guard event.type == .keyDown else { return false }
+        return MainActor.assumeIsolated {
+            let b = Browser.shared
+            let grid = b.viewMode == .grid
+            switch Int(event.keyCode) {
+            case 126: b.moveSelection(grid ? -b.gridColumns : -1, extend: false)
+            case 125: b.moveSelection(grid ? b.gridColumns : 1, extend: false)
+            case 123 where grid: b.moveSelection(-1, extend: false)
+            case 124 where grid: b.moveSelection(1, extend: false)
+            default: return false
+            }
+            panel.reloadData()
+            return true
+        }
+    }
+}
+
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+}
+
+@main
+struct FiletasticApp: App {
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
+
+    var body: some Scene {
+        Window(L("app_name"), id: "main") {
+            RootView()
+                .frame(minWidth: 640, minHeight: 400)
+        }
+        .windowStyle(.hiddenTitleBar)
+        .defaultSize(width: 1100, height: 720)
+        .commands { AppCommands() }
+    }
+}
+
+/// Dialoger og korte meldinger nederst i vinduet.
+@MainActor @Observable
+final class UIState {
+    static let shared = UIState()
+
+    struct Dialog: Identifiable {
+        let id = UUID()
+        let content: AnyView
+    }
+
+    private(set) var dialogs: [Dialog] = []
+    private(set) var toastMessage: String?
+    @ObservationIgnored private var toastTask: Task<Void, Never>?
+
+    func present<V: View>(_ view: V) { dialogs.append(Dialog(content: AnyView(view))) }
+
+    func dismissDialog() {
+        guard !dialogs.isEmpty else { return }
+        dialogs.removeLast()
+        if dialogs.isEmpty { Browser.shared.requestListFocus() }
+    }
+
+    func toast(_ message: String) {
+        toastTask?.cancel()
+        toastMessage = message
+        toastTask = Task {
+            try? await Task.sleep(for: .seconds(2.6))
+            if !Task.isCancelled { toastMessage = nil }
+        }
+    }
+}
+
+/// Et tekstfelt har fokus (adresselinjen, filteret eller en dialog). Da skal ⌘⌫, ⌘↑ osv. virke på teksten.
+@MainActor
+private var editingText: NSTextView? { NSApp.keyWindow?.firstResponder as? NSTextView }
+
+/// Kjører en menykommando på filutforskeren, men ikke mens en dialog er åpen.
+@MainActor
+private func run(_ action: (Browser) -> Void) {
+    guard UIState.shared.dialogs.isEmpty else { return }
+    action(Browser.shared)
+}
+
+/// Menylinjen: Arkiv, Rediger, Vis og Gå, med de samme hurtigtastene som i Finder.
+struct AppCommands: Commands {
+    var body: some Commands {
+        CommandGroup(replacing: .newItem) {
+            Button(L("menu_new_folder")) { run { _ in presentNewFolder() } }
+                .keyboardShortcut("n", modifiers: [.command, .shift])
+            Button(L("menu_open")) {
+                if let t = editingText { t.moveToEndOfDocument(nil) } else { run { $0.openSelection() } }
+            }
+            .keyboardShortcut(.downArrow, modifiers: .command)
+            Button(L("menu_open")) { run { $0.openSelection() } }
+                .keyboardShortcut("o")
+            Button(L("menu_quick_look")) { run { $0.toggleQuickLook() } }
+                .keyboardShortcut("y")
+            Divider()
+            Button(L("menu_get_info")) { run { b in b.selectedItems.first.map { presentInfo($0) } } }
+                .keyboardShortcut("i")
+            Button(L("menu_rename")) { run { b in b.selectedItems.first.map { presentRename($0) } } }
+            Button(L("menu_duplicate")) { run { $0.duplicate($0.selectedItems) } }
+                .keyboardShortcut("d")
+            Divider()
+            Button(L("menu_reveal_in_finder")) { run { $0.revealInFinder($0.selectedItems) } }
+                .keyboardShortcut("r", modifiers: [.command, .shift])
+            Button(L("menu_open_in_terminal")) { run { $0.openInTerminal($0.url) } }
+                .keyboardShortcut("t", modifiers: [.command, .option])
+            if NSWorkspace.shared.urlForApplication(withBundleIdentifier: "org.tabby") != nil {
+                Button(L("menu_open_in_tabby")) { run { $0.openInTabby($0.url) } }
+            }
+            if Browser.shared.claudeCLI != nil {
+                Button(L("menu_open_in_claude")) { run { $0.openInClaude($0.url) } }
+            }
+            Divider()
+            Button(L("menu_trash")) {
+                if let t = editingText { t.deleteToBeginningOfLine(nil) } else { run { $0.trash($0.selectedItems) } }
+            }
+            .keyboardShortcut(.delete, modifiers: .command)
+        }
+        CommandGroup(after: .pasteboard) {
+            Divider()
+            Button(L("menu_copy_path")) { run { $0.copyPaths($0.selectedItems) } }
+                .keyboardShortcut("c", modifiers: [.command, .option])
+            Button(L("menu_move_here")) {
+                if editingText == nil { run { $0.paste(move: true) } }
+            }
+            .keyboardShortcut("v", modifiers: [.command, .option])
+        }
+        CommandGroup(replacing: .toolbar) {
+            Button(L("menu_as_list")) { run { $0.viewMode = .list } }
+                .keyboardShortcut("1")
+            Button(L("menu_as_icons")) { run { $0.viewMode = .grid } }
+                .keyboardShortcut("2")
+            Divider()
+            Button(L("menu_toggle_hidden")) { run { $0.showHidden.toggle() } }
+                .keyboardShortcut(".", modifiers: [.command, .shift])
+            Button(L("menu_folders_first")) { run { $0.foldersFirst.toggle() } }
+            Button(L("menu_toggle_sidebar")) { run { $0.showSidebar.toggle() } }
+                .keyboardShortcut("s", modifiers: [.command, .option])
+            Divider()
+            Button(L("menu_filter")) { run { $0.focusFilter() } }
+                .keyboardShortcut("f")
+            Button(L("menu_theme")) { run { _ in UIState.shared.present(ThemePickerDialog()) } }
+            Divider()
+        }
+        CommandMenu(L("menu_go")) {
+            Button(L("back")) { run { $0.goBack() } }
+                .keyboardShortcut("[")
+            Button(L("forward")) { run { $0.goForward() } }
+                .keyboardShortcut("]")
+            Button(L("up")) {
+                if let t = editingText { t.moveToBeginningOfDocument(nil) } else { run { $0.goUp() } }
+            }
+            .keyboardShortcut(.upArrow, modifiers: .command)
+            Divider()
+            ForEach(Array(Place.builtIn.prefix(5).enumerated()), id: \.offset) { i, p in
+                Button(p.name) { run { $0.go(p.url) } }
+                    .keyboardShortcut(KeyEquivalent(["h", "d", "o", "l", "a"][i]), modifiers: i == 3 ? [.command, .option] : [.command, .shift])
+            }
+            Divider()
+            Button(L("menu_go_to_address")) { run { $0.focusAddress() } }
+                .keyboardShortcut("l")
+            Button(L("menu_refresh")) { run { $0.reload() } }
+                .keyboardShortcut("r")
+        }
+        CommandGroup(replacing: .appInfo) {
+            Button(L("menu_about")) { UIState.shared.present(AboutDialog()) }
+        }
+    }
+}
+
+struct RootView: View {
+    private var ui: UIState { UIState.shared }
+
+    var body: some View {
+        ZStack {
+            AppBackground()
+            MainView()
+            dialogs
+            toast
+        }
+        .preferredColorScheme(PT.c.light ? .light : .dark)
+        .tint(PT.link)
+        .navigationTitle(Browser.shared.url.lastPathComponent.isEmpty ? "/" : Browser.shared.url.lastPathComponent)
+        .background(WindowConfigurator())
+    }
+
+    @ViewBuilder
+    private var dialogs: some View {
+        ForEach(ui.dialogs) { d in
+            ZStack {
+                Color.black.opacity(0.45)
+                    .ignoresSafeArea()
+                    .onTapGesture { ui.dismissDialog() }
+                d.content
+                    .padding(24)
+                    .shadow(color: .black.opacity(0.35), radius: 16)
+            }
+            .transition(.opacity)
+        }
+        if !ui.dialogs.isEmpty {
+            Button("") { ui.dismissDialog() }
+                .keyboardShortcut(.cancelAction)
+                .opacity(0)
+                .frame(width: 0, height: 0)
+        }
+    }
+
+    @ViewBuilder
+    private var toast: some View {
+        if let message = ui.toastMessage {
+            VStack {
+                Spacer()
+                Text(message)
+                    .font(.system(size: PF.body))
+                    .foregroundStyle(PT.text)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                    .background(PT.fg)
+                    .pBorder(PT.border)
+                    .shadow(color: .black.opacity(0.3), radius: 8)
+                    .padding(.bottom, 48)
+                    .padding(.horizontal, 24)
+            }
+            .allowsHitTesting(false)
+            .transition(.opacity)
+            .animation(.easeInOut(duration: 0.2), value: ui.toastMessage)
+        }
+    }
+}
+
+/// Bakgrunnsbildet med temaets slør over (samme bilde som i FediMactastic).
+struct AppBackground: View {
+    private static let image: NSImage? = {
+        if let url = Bundle.main.url(forResource: "bakgrunn", withExtension: "jpg") {
+            return NSImage(contentsOf: url)
+        }
+        // Ved «swift run» fra kildekoden
+        let dev = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Support/bakgrunn.jpg")
+        return NSImage(contentsOf: dev)
+    }()
+
+    var body: some View {
+        ZStack {
+            PT.bg
+            if ThemeManager.shared.showBackgroundImage, let img = Self.image {
+                GeometryReader { geo in
+                    Image(nsImage: img)
+                        .resizable()
+                        .aspectRatio(contentMode: .fill)
+                        .frame(width: geo.size.width, height: geo.size.height)
+                        .clipped()
+                }
+                PT.overlay
+            }
+        }
+        .ignoresSafeArea()
+    }
+}
+
+/// Gir vinduet fargen til temaet før innholdet er tegnet.
+private struct WindowConfigurator: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView {
+        let v = NSView()
+        DispatchQueue.main.async {
+            guard let w = v.window else { return }
+            w.isMovableByWindowBackground = false
+            w.titlebarAppearsTransparent = true
+            w.backgroundColor = PT.c.bg.ns
+            w.tabbingMode = .disallowed
+            #if DEBUG
+            debugSnapshot(w)
+            #endif
+        }
+        return v
+    }
+
+    #if DEBUG
+    /// Bare for utvikling: FILETASTIC_SNAPSHOT=fil.png lagrer et bilde av vinduet etter oppstart
+    /// (FILETASTIC_GO=sti, FILETASTIC_THEME=tema og FILETASTIC_GRID=1 velger hva som vises).
+    private func debugSnapshot(_ w: NSWindow) {
+        let env = ProcessInfo.processInfo.environment
+        guard let out = env["FILETASTIC_SNAPSHOT"] else { return }
+        if let t = env["FILETASTIC_THEME"] { ThemeManager.shared.theme = AppTheme.from(t) }
+        if let p = env["FILETASTIC_GO"] { Browser.shared.goTo(address: p) }
+        if env["FILETASTIC_GRID"] != nil { Browser.shared.viewMode = .grid }
+        if env["FILETASTIC_HIDDEN"] != nil { Browser.shared.showHidden = true }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) {
+            if env["FILETASTIC_SELECT"] != nil { Browser.shared.moveSelection(2, extend: false) }
+            if env["FILETASTIC_DIALOG"] == "theme" { UIState.shared.present(ThemePickerDialog()) }
+            if env["FILETASTIC_DIALOG"] == "info", let i = Browser.shared.visible.first { presentInfo(i) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                guard let view = w.contentView?.superview ?? w.contentView,
+                      let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
+                view.cacheDisplay(in: view.bounds, to: rep)
+                try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: out))
+                print("NSApp:", type(of: NSApp!))
+                NSApp.terminate(nil)
+            }
+        }
+    }
+    #endif
+
+    func updateNSView(_ v: NSView, context: Context) {
+        v.window?.backgroundColor = PT.c.bg.ns
+    }
+}

@@ -1,0 +1,230 @@
+import AppKit
+import QuickLookThumbnailing
+
+/// En fil eller mappe i mappen som vises.
+struct FileItem: Identifiable, Hashable, Sendable {
+    let url: URL
+    /// Full sti uten skråstrek til slutt. Brukes som id (også i utvalget).
+    let path: String
+    let name: String
+    /// Mappe man kan gå inn i. Pakker (.app, .bundle …) regnes som filer, som i Finder.
+    let isFolder: Bool
+    let isPackage: Bool
+    /// Navnet begynner med punktum, eller filen er merket som skjult (som ~/Library).
+    let isHidden: Bool
+    let isSymlink: Bool
+    let size: Int64?
+    let modified: Date?
+    let created: Date?
+    let kind: String
+
+    var id: String { path }
+
+    static let keys: Set<URLResourceKey> = [
+        .isDirectoryKey, .isPackageKey, .isHiddenKey, .isSymbolicLinkKey, .fileSizeKey,
+        .contentModificationDateKey, .creationDateKey, .localizedTypeDescriptionKey,
+    ]
+
+    init(url: URL) {
+        let v = try? url.resourceValues(forKeys: Self.keys)
+        let std = url.standardizedFileURL
+        self.url = std
+        path = std.path
+        name = std.lastPathComponent.isEmpty ? "/" : std.lastPathComponent
+        isSymlink = v?.isSymbolicLink ?? false
+        var dir = v?.isDirectory ?? false
+        var pkg = v?.isPackage ?? false
+        // Lenker følges, så en lenke til en mappe (som /tmp) kan åpnes som en mappe
+        if isSymlink, let t = try? url.resolvingSymlinksInPath().resourceValues(forKeys: [.isDirectoryKey, .isPackageKey]) {
+            dir = t.isDirectory ?? false
+            pkg = t.isPackage ?? false
+        }
+        isPackage = pkg
+        isFolder = dir && !pkg
+        isHidden = (v?.isHidden ?? false) || name.hasPrefix(".")
+        size = dir ? nil : Int64(v?.fileSize ?? 0)
+        modified = v?.contentModificationDate
+        created = v?.creationDate
+        kind = v?.localizedTypeDescription ?? ""
+    }
+
+    /// Innholdet i en mappe (også skjulte filer; de filtreres bort i visningen).
+    static func list(_ dir: URL) throws -> [FileItem] {
+        try FileManager.default
+            .contentsOfDirectory(at: dir, includingPropertiesForKeys: Array(keys), options: [])
+            .map(FileItem.init)
+    }
+}
+
+/// Et sted i sidepanelet.
+struct Place: Identifiable, Hashable {
+    let url: URL
+    let name: String
+    let icon: String
+    var ejectable = false
+    var id: String { url.standardizedFileURL.path }
+
+    /// Sidepanelplassen for en favorittmappe: innebygde steder beholder navn og symbol, andre mapper får mappenavnet.
+    static func favourite(path: String) -> Place {
+        if let p = builtIn.first(where: { $0.id == path }) { return p }
+        let u = URL(fileURLWithPath: path)
+        return Place(url: u, name: FileManager.default.displayName(atPath: path), icon: "folder.fill")
+    }
+
+    /// Standardstedene (standardfavorittene og snarveiene i Gå-menyen).
+    static var builtIn: [Place] {
+        let fm = FileManager.default
+        let home = fm.homeDirectoryForCurrentUser
+        func dir(_ d: FileManager.SearchPathDirectory) -> URL {
+            fm.urls(for: d, in: .userDomainMask).first ?? home
+        }
+        var list: [Place] = [
+            Place(url: home, name: NSUserName(), icon: "house.fill"),
+            Place(url: dir(.desktopDirectory), name: L("place_desktop"), icon: "menubar.dock.rectangle"),
+            Place(url: dir(.documentDirectory), name: L("place_documents"), icon: "doc.fill"),
+            Place(url: dir(.downloadsDirectory), name: L("place_downloads"), icon: "arrow.down.circle.fill"),
+            Place(url: URL(fileURLWithPath: "/Applications"), name: L("place_applications"), icon: "square.grid.2x2.fill"),
+            Place(url: dir(.picturesDirectory), name: L("place_pictures"), icon: "photo.fill"),
+            Place(url: dir(.musicDirectory), name: L("place_music"), icon: "music.note"),
+            Place(url: dir(.moviesDirectory), name: L("place_movies"), icon: "film.fill"),
+        ]
+        let icloud = home.appendingPathComponent("Library/Mobile Documents/com~apple~CloudDocs")
+        if fm.fileExists(atPath: icloud.path) {
+            list.append(Place(url: icloud, name: "iCloud Drive", icon: "icloud.fill"))
+        }
+        return list
+    }
+
+    /// Papirkurven, nederst i sidepanelet.
+    static var trash: Place {
+        let url = FileManager.default.urls(for: .trashDirectory, in: .userDomainMask).first
+            ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".Trash")
+        return Place(url: url, name: L("place_trash"), icon: "trash")
+    }
+
+    /// Diskene som er koblet til (oppstartsdisken først).
+    static func volumes() -> [Place] {
+        let keys: [URLResourceKey] = [.volumeLocalizedNameKey, .volumeIsEjectableKey, .volumeIsRemovableKey, .volumeIsBrowsableKey, .volumeIsLocalKey]
+        let urls = FileManager.default.mountedVolumeURLs(includingResourceValuesForKeys: keys, options: [.skipHiddenVolumes]) ?? []
+        return urls.compactMap { u in
+            let v = try? u.resourceValues(forKeys: Set(keys))
+            if v?.volumeIsBrowsable == false { return nil }
+            let eject = (v?.volumeIsEjectable ?? false) || (v?.volumeIsRemovable ?? false)
+            let icon = u.path == "/" ? "internaldrive.fill" : v?.volumeIsLocal == false ? "server.rack" : "externaldrive.fill"
+            return Place(url: u, name: v?.volumeLocalizedName ?? u.lastPathComponent, icon: icon, ejectable: eject && u.path != "/")
+        }
+    }
+}
+
+// MARK: - Formatering
+
+private let sizeFormatter: ByteCountFormatter = {
+    let f = ByteCountFormatter()
+    f.countStyle = .file
+    return f
+}()
+
+private let dateFormatter: DateFormatter = {
+    let f = DateFormatter()
+    f.locale = Lang.locale
+    f.dateStyle = .medium
+    f.timeStyle = .short
+    f.doesRelativeDateFormatting = true
+    return f
+}()
+
+func formatBytes(_ n: Int64) -> String { sizeFormatter.string(fromByteCount: n) }
+
+func formatDate(_ d: Date?) -> String { d.map(dateFormatter.string(from:)) ?? "–" }
+
+func formatSize(_ item: FileItem) -> String { item.size.map(formatBytes) ?? "–" }
+
+/// Rettighetene som i Terminal (rwxr-xr-x) og eieren.
+func permissionsText(_ path: String) -> String {
+    guard let a = try? FileManager.default.attributesOfItem(atPath: path) else { return "–" }
+    let p = (a[.posixPermissions] as? NSNumber)?.intValue ?? 0
+    var s = ""
+    for shift in [6, 3, 0] {
+        let bits = (p >> shift) & 7
+        s += (bits & 4 != 0 ? "r" : "-") + (bits & 2 != 0 ? "w" : "-") + (bits & 1 != 0 ? "x" : "-")
+    }
+    let owner = a[.ownerAccountName] as? String ?? "?"
+    let group = a[.groupOwnerAccountName] as? String ?? "?"
+    return "\(s)  \(owner):\(group)"
+}
+
+/// Total størrelse og antall filer i en mappe (eller pakke). Kan avbrytes.
+func directorySize(_ url: URL) -> (bytes: Int64, files: Int) {
+    let keys: [URLResourceKey] = [.fileSizeKey, .isRegularFileKey]
+    guard let en = FileManager.default.enumerator(at: url, includingPropertiesForKeys: keys, options: [], errorHandler: { _, _ in true })
+    else { return (0, 0) }
+    var total: Int64 = 0
+    var count = 0
+    for case let u as URL in en {
+        if Task.isCancelled { break }
+        let v = try? u.resourceValues(forKeys: Set(keys))
+        if v?.isRegularFile == true {
+            total += Int64(v?.fileSize ?? 0)
+            count += 1
+        }
+    }
+    return (total, count)
+}
+
+/// Et ledig navn i [dir]: «navn 2.txt», eller «navn kopi.txt», «navn kopi 2.txt» når [copy] er sann.
+func uniqueURL(in dir: URL, name: String, copy: Bool) -> URL {
+    let fm = FileManager.default
+    var candidate = dir.appendingPathComponent(name)
+    if !copy && !fm.fileExists(atPath: candidate.path) { return candidate }
+    let ext = (name as NSString).pathExtension
+    let base = (name as NSString).deletingPathExtension
+    let stem = copy ? base + " " + L("copy_suffix") : base
+    var n = copy ? 1 : 2
+    while true {
+        let s = n == 1 ? stem : "\(stem) \(n)"
+        candidate = dir.appendingPathComponent(ext.isEmpty ? s : s + "." + ext)
+        if !fm.fileExists(atPath: candidate.path) { return candidate }
+        n += 1
+    }
+}
+
+// MARK: - Ikoner
+
+/// Ikonene fra macOS (samme som i Finder), husket per sti.
+@MainActor
+enum IconCache {
+    private static let cache: NSCache<NSString, NSImage> = {
+        let c = NSCache<NSString, NSImage>()
+        c.countLimit = 4000
+        return c
+    }()
+
+    static func icon(_ path: String) -> NSImage {
+        if let i = cache.object(forKey: path as NSString) { return i }
+        let i = NSWorkspace.shared.icon(forFile: path)
+        cache.setObject(i, forKey: path as NSString)
+        return i
+    }
+}
+
+/// Miniatyrbilder av bilder, PDF-er, filmer o.l. (det samme som Finder viser).
+enum Thumbs {
+    nonisolated(unsafe) private static let cache: NSCache<NSString, NSImage> = {
+        let c = NSCache<NSString, NSImage>()
+        c.countLimit = 600
+        return c
+    }()
+
+    static func get(_ item: FileItem, size: CGFloat) async -> NSImage? {
+        let key = "\(item.path)|\(Int(size))|\(item.modified?.timeIntervalSince1970 ?? 0)" as NSString
+        if let i = cache.object(forKey: key) { return i }
+        let req = QLThumbnailGenerator.Request(
+            fileAt: item.url, size: CGSize(width: size, height: size),
+            scale: NSScreen.main?.backingScaleFactor ?? 2, representationTypes: .thumbnail
+        )
+        guard let rep = try? await QLThumbnailGenerator.shared.generateBestRepresentation(for: req) else { return nil }
+        let img = rep.nsImage
+        cache.setObject(img, forKey: key)
+        return img
+    }
+}

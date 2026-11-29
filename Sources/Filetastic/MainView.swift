@@ -1,0 +1,441 @@
+import AppKit
+import SwiftUI
+
+/// Hovedvinduet: toppfelt med adresselinje, sidepanel, fillisten og statuslinjen nederst.
+struct MainView: View {
+    private var b: Browser { Browser.shared }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            TopBar()
+            HStack(spacing: 0) {
+                if b.showSidebar {
+                    Sidebar()
+                }
+                ContentArea()
+            }
+            StatusBar()
+        }
+    }
+}
+
+// MARK: - Toppfelt
+
+private struct TopBar: View {
+    private var b: Browser { Browser.shared }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 2) {
+                TopIconButton(icon: "sidebar.left", help: L("menu_toggle_sidebar") + " (⌥⌘S)", active: b.showSidebar) {
+                    b.showSidebar.toggle()
+                }
+                .padding(.trailing, 4)
+                TopIconButton(icon: "chevron.left", help: L("back") + " (⌘[)", enabled: b.canGoBack) { b.goBack() }
+                TopIconButton(icon: "chevron.right", help: L("forward") + " (⌘])", enabled: b.canGoForward) { b.goForward() }
+                TopIconButton(icon: "arrow.up", help: L("up") + " (⌘↑)", enabled: b.canGoUp) { b.goUp() }
+                AddressBar()
+                    .padding(.horizontal, 6)
+                FilterField()
+                    .frame(width: 170)
+                    .padding(.trailing, 6)
+                TopIconButton(icon: "list.bullet", help: L("menu_as_list") + " (⌘1)", active: b.viewMode == .list) {
+                    b.viewMode = .list
+                }
+                TopIconButton(icon: "square.grid.2x2", help: L("menu_as_icons") + " (⌘2)", active: b.viewMode == .grid) {
+                    b.viewMode = .grid
+                }
+                .padding(.trailing, 4)
+                TopIconButton(
+                    icon: b.showHidden ? "eye" : "eye.slash",
+                    help: (b.showHidden ? L("hidden_hide") : L("hidden_show")) + " (⇧⌘.)",
+                    active: b.showHidden
+                ) {
+                    b.showHidden.toggle()
+                }
+                TopIconButton(icon: "paintpalette.fill", help: L("theme_button")) {
+                    UIState.shared.present(ThemePickerDialog())
+                }
+            }
+            .padding(.horizontal, 8)
+            .frame(height: 50)
+            PDivider()
+        }
+        .background(PT.topBar.ignoresSafeArea(edges: .top))
+    }
+}
+
+/// Adresselinjen: hele stien til mappen, som i en nettleser. Skriv en sti og trykk ↩ for å gå dit,
+/// ⇥ fullfører mappenavn, esc angrer. Ikonet til venstre gir en meny med mappene over.
+private struct AddressBar: View {
+    private var b: Browser { Browser.shared }
+    @ViewState private var text = ""
+    @ViewState private var editing = false
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Menu {
+                ForEach(ancestors, id: \.path) { u in
+                    Button {
+                        b.go(u)
+                    } label: {
+                        Label { Text(FileManager.default.displayName(atPath: u.path)) } icon: { Image(nsImage: smallIcon(u.path)) }
+                    }
+                }
+            } label: {
+                Image(nsImage: smallIcon(b.url.path))
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .help(L("address_parents"))
+
+            AddressField(
+                text: $text,
+                focusTick: b.focusAddressTick,
+                onCommit: commit,
+                onCancel: {
+                    text = b.url.path
+                    b.requestListFocus()
+                },
+                onEditing: { e in
+                    editing = e
+                    if !e { text = b.url.path }
+                }
+            )
+            .frame(maxWidth: .infinity)
+
+            if b.loading {
+                Spinner(size: 13)
+            }
+            Button {
+                b.copyPaths([])
+            } label: {
+                Image(systemName: "doc.on.doc")
+                    .font(.system(size: 12))
+                    .foregroundStyle(PT.link)
+                    .frame(width: 22, height: 22)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(L("address_copy"))
+        }
+        .padding(.leading, 8)
+        .padding(.trailing, 4)
+        .frame(height: 32)
+        .background(PT.fg.opacity(0.85))
+        .pBorder(editing ? PT.link : PT.border.opacity(0.8))
+        .onChange(of: b.url, initial: true) { if !editing { text = b.url.path } }
+    }
+
+    private var ancestors: [URL] {
+        var list = [b.url]
+        var u = b.url
+        while u.path != "/" {
+            u = u.deletingLastPathComponent().standardizedFileURL
+            list.append(u)
+        }
+        return list
+    }
+
+    private func smallIcon(_ path: String) -> NSImage {
+        let img = IconCache.icon(path).copy() as! NSImage
+        img.size = NSSize(width: 18, height: 18)
+        return img
+    }
+
+    private func commit(_ s: String) {
+        if !b.goTo(address: s) {
+            NSSound.beep()
+            UIState.shared.toast(L("error_path_not_found", s))
+        }
+    }
+}
+
+/// Tekstfeltet i adresselinjen. Bygget på NSTextField, så ⇥ kan fullføre stier og esc angre.
+private struct AddressField: NSViewRepresentable {
+    @Binding var text: String
+    var focusTick: Int
+    var onCommit: (String) -> Void
+    var onCancel: () -> Void
+    var onEditing: (Bool) -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeNSView(context: Context) -> NSTextField {
+        let f = NSTextField()
+        f.isBordered = false
+        f.drawsBackground = false
+        f.focusRingType = .none
+        f.usesSingleLineMode = true
+        f.cell?.wraps = false
+        f.cell?.isScrollable = true
+        f.lineBreakMode = .byClipping
+        f.font = .systemFont(ofSize: 13.5)
+        f.delegate = context.coordinator
+        f.placeholderString = L("address_placeholder")
+        f.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        f.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        context.coordinator.lastTick = focusTick
+        return f
+    }
+
+    func updateNSView(_ f: NSTextField, context: Context) {
+        context.coordinator.parent = self
+        f.textColor = PT.c.text.ns
+        if f.currentEditor() == nil && f.stringValue != text {
+            f.stringValue = text
+        }
+        if context.coordinator.lastTick != focusTick {
+            context.coordinator.lastTick = focusTick
+            DispatchQueue.main.async {
+                f.window?.makeFirstResponder(f)
+                f.currentEditor()?.selectAll(nil)
+            }
+        }
+    }
+
+    @MainActor final class Coordinator: NSObject, NSTextFieldDelegate {
+        var parent: AddressField
+        var lastTick = 0
+
+        init(_ parent: AddressField) { self.parent = parent }
+
+        func controlTextDidBeginEditing(_ obj: Notification) {
+            if let tv = (obj.userInfo?["NSFieldEditor"] as? NSTextView) {
+                tv.insertionPointColor = PT.c.link.ns
+            }
+            parent.onEditing(true)
+        }
+
+        func controlTextDidEndEditing(_ obj: Notification) { parent.onEditing(false) }
+
+        func controlTextDidChange(_ obj: Notification) {
+            if let f = obj.object as? NSTextField { parent.text = f.stringValue }
+        }
+
+        func control(_ control: NSControl, textView: NSTextView, doCommandBy sel: Selector) -> Bool {
+            switch sel {
+            case #selector(NSResponder.insertNewline(_:)):
+                parent.onCommit(textView.string)
+                return true
+            case #selector(NSResponder.cancelOperation(_:)):
+                parent.onCancel()
+                return true
+            case #selector(NSResponder.insertTab(_:)):
+                complete(textView)
+                return true
+            default:
+                return false
+            }
+        }
+
+        /// ⇥: fullfører mappenavnet (så langt alle treff er like), som i Terminal.
+        private func complete(_ tv: NSTextView) {
+            let typed = tv.string
+            let expanded = (typed as NSString).expandingTildeInPath
+            let dir: String, prefix: String
+            if expanded.hasSuffix("/") {
+                dir = expanded
+                prefix = ""
+            } else {
+                dir = (expanded as NSString).deletingLastPathComponent
+                prefix = (expanded as NSString).lastPathComponent
+            }
+            let fm = FileManager.default
+            let showHidden = Browser.shared.showHidden || prefix.hasPrefix(".")
+            let matches = ((try? fm.contentsOfDirectory(atPath: dir)) ?? [])
+                .filter { name in
+                    var isDir: ObjCBool = false
+                    return name.lowercased().hasPrefix(prefix.lowercased())
+                        && (showHidden || !name.hasPrefix("."))
+                        && fm.fileExists(atPath: (dir as NSString).appendingPathComponent(name), isDirectory: &isDir)
+                        && isDir.boolValue
+                }
+                .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+            guard let first = matches.first else { NSSound.beep(); return }
+            var common = first
+            for m in matches.dropFirst() {
+                let n = zip(common.lowercased(), m.lowercased()).prefix { $0 == $1 }.count
+                common = String(common.prefix(n))
+            }
+            if matches.count > 1 && common.count <= prefix.count { NSSound.beep(); return }
+            let unique = matches.count == 1
+            var result = (dir as NSString).appendingPathComponent(common)
+            if typed.hasPrefix("~") { result = (result as NSString).abbreviatingWithTildeInPath }
+            if unique { result += "/" }
+            tv.string = result
+            parent.text = result
+        }
+    }
+}
+
+/// Filteret: viser bare filene der navnet inneholder teksten (⌘F).
+private struct FilterField: View {
+    private var b: Browser { Browser.shared }
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        @Bindable var b = Browser.shared
+        HStack(spacing: 6) {
+            PField(placeholder: L("filter_placeholder"), text: $b.filter, icon: "line.3.horizontal.decrease", focused: $focused)
+                .overlay(alignment: .trailing) {
+                    if !b.filter.isEmpty {
+                        Button {
+                            b.filter = ""
+                        } label: {
+                            Image(systemName: "xmark.circle.fill").foregroundStyle(PT.muted).padding(.trailing, 8)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+        }
+        .onChange(of: b.focusFilterTick) { focused = true }
+        .onExitCommand {
+            b.filter = ""
+            b.requestListFocus()
+        }
+    }
+}
+
+// MARK: - Sidepanel
+
+private struct Sidebar: View {
+    private var b: Browser { Browser.shared }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 2) {
+                    header(L("sidebar_favourites"))
+                    ForEach(b.favourites) { SidebarRow(place: $0) }
+                    header(L("sidebar_locations")).padding(.top, 10)
+                    ForEach(b.volumes) { SidebarRow(place: $0) }
+                }
+                .padding(8)
+            }
+            .scrollIndicators(.never)
+            PDivider(color: PT.border.opacity(0.5))
+            SidebarRow(place: .trash, isTrash: true).padding(8)
+        }
+        .frame(width: 200)
+        .background(PT.fg.opacity(PT.panelAlpha))
+        .pBorder(PT.border)
+        .padding([.leading, .vertical], 10)
+    }
+
+    private func header(_ text: String) -> some View {
+        Text(text.uppercased())
+            .font(.system(size: 11, weight: .bold))
+            .foregroundStyle(PT.topBarText)
+            .padding(.horizontal, 8)
+            .padding(.bottom, 4)
+    }
+}
+
+private struct SidebarRow: View {
+    let place: Place
+    /// Papirkurven: slipp flytter til papirkurven, og menyen har bare det som gir mening der.
+    var isTrash = false
+    private var b: Browser { Browser.shared }
+    @ViewState private var hover = false
+    @ViewState private var dropTarget = false
+
+    var body: some View {
+        let active = b.url.path == place.id
+        HStack(spacing: 8) {
+            Image(systemName: place.icon)
+                .font(.system(size: 13))
+                .foregroundStyle(active ? PT.navActive : PT.link)
+                .frame(width: 18)
+            Text(place.name)
+                .font(.system(size: 13.5, weight: active ? .semibold : .regular))
+                .foregroundStyle(PT.text)
+                .lineLimit(1)
+                .truncationMode(.middle)
+            Spacer(minLength: 0)
+            if place.ejectable {
+                Button {
+                    b.eject(place)
+                } label: {
+                    Image(systemName: "eject.fill").font(.system(size: 10)).foregroundStyle(PT.muted)
+                }
+                .buttonStyle(.plain)
+                .help(L("eject"))
+            }
+        }
+        .padding(.horizontal, 8)
+        .frame(height: 28)
+        .background(active || dropTarget ? PT.pressedBg : hover ? PT.link.opacity(0.1) : Color.clear)
+        .pBorder(active || dropTarget ? PT.pressedBorder : Color.clear)
+        .contentShape(Rectangle())
+        .onHover { hover = $0 }
+        .onTapGesture { b.go(place.url) }
+        .onDrop(of: [.fileURL], isTargeted: $dropTarget) { isTrash ? b.dropToTrash($0) : b.drop($0, into: place.url) }
+        .help(place.url.path)
+        .contextMenu {
+            if isTrash {
+                Button(L("menu_reveal_in_finder")) { NSWorkspace.shared.open(place.url) }
+            } else {
+                menu
+            }
+        }
+    }
+
+    @ViewBuilder private var menu: some View {
+        Button(b.isFavourite(place.url) ? L("menu_remove_favourite") : L("menu_add_favourite")) { b.toggleFavourite(place.url) }
+        Divider()
+        Button(L("menu_open_in_terminal")) { b.openInTerminal(place.url) }
+        if b.tabbyApp != nil { Button(L("menu_open_in_tabby")) { b.openInTabby(place.url) } }
+        if b.claudeCLI != nil { Button(L("menu_open_in_claude")) { b.openInClaude(place.url) } }
+        Button(L("menu_reveal_in_finder")) { NSWorkspace.shared.open(place.url) }
+        Button(L("menu_copy_path")) {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(place.url.path, forType: .string)
+        }
+    }
+}
+
+// MARK: - Statuslinje
+
+private struct StatusBar: View {
+    private var b: Browser { Browser.shared }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            PDivider()
+            HStack(spacing: 6) {
+                Text(summary)
+                Spacer()
+                if b.showHidden {
+                    Image(systemName: "eye").font(.system(size: 10))
+                    Text(L("status_hidden_shown"))
+                }
+            }
+            .font(.system(size: 12))
+            .foregroundStyle(PT.muted)
+            .padding(.horizontal, 14)
+            .frame(height: 26)
+        }
+        .background(PT.topBar.ignoresSafeArea(edges: .bottom))
+    }
+
+    private var summary: String {
+        let n = b.visible.count
+        var parts: [String] = []
+        if b.selection.isEmpty {
+            parts.append(Lp("status_items", n))
+        } else {
+            parts.append(L("status_selected", b.selection.count, n))
+            if let size = b.selectionSize {
+                parts.append(formatBytes(size))
+            } else if b.selectionSizing {
+                parts.append(L("status_size_calculating"))
+            }
+        }
+        let hiddenCount = b.showHidden ? 0 : b.items.filter(\.isHidden).count
+        if hiddenCount > 0 && b.filter.isEmpty { parts.append(Lp("status_hidden", hiddenCount)) }
+        if let free = b.freeSpace { parts.append(L("status_free", formatBytes(free))) }
+        return parts.joined(separator: "  ·  ")
+    }
+}

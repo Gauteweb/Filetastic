@@ -1,0 +1,436 @@
+import AppKit
+import SwiftUI
+
+/// Panelet med filene (liste eller symboler). Tar imot tastatur, utklippstavle og filer som slippes.
+struct ContentArea: View {
+    private var b: Browser { Browser.shared }
+    @FocusState private var focused: Bool
+    @ViewState private var dropTarget = false
+
+    var body: some View {
+        ZStack {
+            if let error = b.loadError {
+                ErrorView(error: error)
+            } else {
+                if b.viewMode == .list { FileListView() } else { FileGridView() }
+                if b.visible.isEmpty && !b.loading {
+                    Text(emptyText)
+                        .font(.system(size: PF.body))
+                        .foregroundStyle(PT.muted)
+                        .allowsHitTesting(false)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(PT.fg.opacity(PT.panelAlpha))
+        .pBorder(dropTarget ? PT.link : PT.border, dropTarget ? 2 : 1)
+        .padding(10)
+        .focusable()
+        .focused($focused)
+        .focusEffectDisabled()
+        .onKeyPress(phases: .down) { handleKey($0) }
+        .onCommand(#selector(NSText.copy(_:))) { b.copyToPasteboard(b.selectedItems) }
+        .onCommand(#selector(NSText.paste(_:))) { b.paste(move: false) }
+        .onCommand(#selector(NSResponder.selectAll(_:))) { b.selectAll() }
+        .onDrop(of: [.fileURL], isTargeted: $dropTarget) { b.drop($0, into: b.url) }
+        .onChange(of: b.focusListTick) { focused = true }
+        .onAppear { focused = true }
+        .contextMenu { FolderMenu() }
+    }
+
+    private var emptyText: String {
+        if !b.filter.isEmpty { return L("empty_filter", b.filter) }
+        let hidden = b.items.filter(\.isHidden).count
+        if !b.showHidden && hidden > 0 { return Lp("empty_only_hidden", hidden) }
+        return L("empty_folder")
+    }
+
+    private func handleKey(_ p: KeyPress) -> KeyPress.Result {
+        let cmd = p.modifiers.contains(.command)
+        let shift = p.modifiers.contains(.shift)
+        let grid = b.viewMode == .grid
+        switch p.key {
+        case .upArrow:
+            if cmd { b.goUp() } else { b.moveSelection(grid ? -b.gridColumns : -1, extend: shift) }
+            return .handled
+        case .downArrow:
+            if cmd { b.openSelection() } else { b.moveSelection(grid ? b.gridColumns : 1, extend: shift) }
+            return .handled
+        case .leftArrow where grid:
+            b.moveSelection(-1, extend: shift)
+            return .handled
+        case .rightArrow where grid:
+            b.moveSelection(1, extend: shift)
+            return .handled
+        case .home:
+            b.selectEdge(last: false)
+            return .handled
+        case .end:
+            b.selectEdge(last: true)
+            return .handled
+        case .return:
+            // Som i Finder: ↩ endrer navn, ⌘↓ eller dobbeltklikk åpner
+            if b.selection.count == 1, let item = b.selectedItems.first { presentRename(item) }
+            return .handled
+        case .space:
+            b.toggleQuickLook()
+            return .handled
+        case .escape:
+            if !b.filter.isEmpty { b.filter = "" } else { b.clearSelection() }
+            return .handled
+        case .deleteForward where !cmd && !p.modifiers.contains(.option) && !p.modifiers.contains(.control):
+            // ⌦ flytter til papirkurven, ⇧⌦ sletter permanent (etter bekreftelse)
+            let items = b.selectedItems
+            if shift { presentDeletePermanently(items) } else { b.trash(items) }
+            return .handled
+        default:
+            break
+        }
+        if cmd || p.modifiers.contains(.control) || p.modifiers.contains(.option) { return .ignored }
+        let chars = p.characters
+        if !chars.isEmpty, chars.unicodeScalars.allSatisfy({ !CharacterSet.controlCharacters.contains($0) && $0.value < 0xF700 }) {
+            b.typeSelect(chars)
+            return .handled
+        }
+        return .ignored
+    }
+}
+
+/// Mappen kunne ikke leses (mangler tilgang, finnes ikke …).
+private struct ErrorView: View {
+    let error: LoadError
+    private var b: Browser { Browser.shared }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 10) {
+                Image(systemName: error.permission ? "lock.fill" : "exclamationmark.triangle.fill")
+                    .font(.system(size: 20))
+                    .foregroundStyle(PT.orange)
+                Text(error.message)
+                    .font(.system(size: PF.body))
+                    .foregroundStyle(PT.text)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if error.permission {
+                Text(L("error_no_access_hint"))
+                    .font(.system(size: PF.small))
+                    .foregroundStyle(PT.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            HStack(spacing: 8) {
+                PButton(text: L("retry"), icon: "arrow.clockwise") { b.reload() }
+                if b.canGoUp { PButton(text: L("up"), icon: "arrow.up") { b.goUp() } }
+                if error.permission {
+                    PButton(text: L("open_privacy_settings"), icon: "gearshape") {
+                        if let u = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles") {
+                            NSWorkspace.shared.open(u)
+                        }
+                    }
+                }
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: 520)
+        .panel(border: PT.red)
+        .padding(20)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+    }
+}
+
+// MARK: - Listevisning
+
+private enum Col {
+    static let modified: CGFloat = 170
+    static let size: CGFloat = 80
+    static let kind: CGFloat = 150
+}
+
+private struct FileListView: View {
+    private var b: Browser { Browser.shared }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            header
+            PDivider(color: PT.border.opacity(0.5))
+            GeometryReader { geo in
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        LazyVStack(spacing: 0) {
+                            ForEach(b.visible) { item in
+                                FileRow(item: item, selected: b.selection.contains(item.path))
+                                    .id(item.path)
+                            }
+                        }
+                        .padding(.vertical, 4)
+                        .frame(maxWidth: .infinity, minHeight: geo.size.height, alignment: .top)
+                        .background(Color.clear.contentShape(Rectangle()).onTapGesture { b.clearSelection() })
+                    }
+                    .onChange(of: b.scrollTick) {
+                        if let t = b.scrollTarget { proxy.scrollTo(t) }
+                    }
+                }
+            }
+        }
+    }
+
+    private var header: some View {
+        HStack(spacing: 0) {
+            headerCell(L("col_name"), .name).frame(maxWidth: .infinity, alignment: .leading)
+            headerCell(L("col_modified"), .modified).frame(width: Col.modified, alignment: .leading)
+            headerCell(L("col_size"), .size).frame(width: Col.size, alignment: .trailing)
+            headerCell(L("col_kind"), .kind).frame(width: Col.kind, alignment: .leading).padding(.leading, 14)
+        }
+        .padding(.horizontal, 12)
+        .frame(height: 28)
+        .background(PT.topBar.opacity(0.6))
+    }
+
+    private func headerCell(_ title: String, _ key: SortKey) -> some View {
+        let active = b.sortKey == key
+        return Button {
+            b.setSort(key)
+        } label: {
+            HStack(spacing: 4) {
+                Text(title)
+                if active {
+                    Image(systemName: b.ascending ? "chevron.up" : "chevron.down").font(.system(size: 9, weight: .bold))
+                }
+            }
+            .font(.system(size: 12, weight: active ? .bold : .medium))
+            .foregroundStyle(active ? PT.topBarText : PT.muted)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(L("sort_by", title.lowercased()))
+    }
+}
+
+private struct FileRow: View {
+    let item: FileItem
+    let selected: Bool
+    private var b: Browser { Browser.shared }
+    @ViewState private var hover = false
+    @ViewState private var dropTarget = false
+
+    var body: some View {
+        HStack(spacing: 0) {
+            HStack(spacing: 7) {
+                FileIcon(item: item, size: PF.listIcon)
+                Text(item.name)
+                    .foregroundStyle(PT.text)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                if item.isSymlink {
+                    Image(systemName: "arrow.turn.up.right").font(.system(size: 9, weight: .bold)).foregroundStyle(PT.muted)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Text(formatDate(item.modified))
+                .lineLimit(1)
+                .frame(width: Col.modified, alignment: .leading)
+            Text(formatSize(item))
+                .lineLimit(1)
+                .monospacedDigit()
+                .frame(width: Col.size, alignment: .trailing)
+            Text(item.kind)
+                .lineLimit(1)
+                .frame(width: Col.kind, alignment: .leading)
+                .padding(.leading, 14)
+        }
+        .font(.system(size: PF.list))
+        .foregroundStyle(PT.muted)
+        .padding(.horizontal, 8)
+        .frame(height: PF.rowHeight)
+        .background(background)
+        .pBorder(selected || dropTarget ? PT.pressedBorder : Color.clear)
+        .opacity(item.isHidden ? 0.6 : 1)
+        .padding(.horizontal, 4)
+        .contentShape(Rectangle())
+        .onHover { hover = $0 }
+        .onTapGesture { b.click(item) }
+        .onDrag { b.dragProvider(item) }
+        .if(item.isFolder) { $0.onDrop(of: [.fileURL], isTargeted: $dropTarget) { b.drop($0, into: item.url) } }
+        .contextMenu { ItemMenu(item: item) }
+    }
+
+    private var background: Color {
+        if selected || dropTarget { return PT.pressedBg }
+        if hover { return PT.link.opacity(0.08) }
+        return .clear
+    }
+}
+
+// MARK: - Symbolvisning
+
+private struct FileGridView: View {
+    private var b: Browser { Browser.shared }
+    private let spacing: CGFloat = 6
+    private let pad: CGFloat = 10
+
+    var body: some View {
+        GeometryReader { geo in
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: PF.gridCell, maximum: PF.gridCell), spacing: spacing)], spacing: spacing) {
+                        ForEach(b.visible) { item in
+                            GridCell(item: item, selected: b.selection.contains(item.path))
+                                .id(item.path)
+                        }
+                    }
+                    .padding(pad)
+                    .frame(maxWidth: .infinity, minHeight: geo.size.height, alignment: .top)
+                    .background(Color.clear.contentShape(Rectangle()).onTapGesture { b.clearSelection() })
+                }
+                .onChange(of: b.scrollTick) {
+                    if let t = b.scrollTarget { proxy.scrollTo(t) }
+                }
+            }
+            .onChange(of: geo.size.width, initial: true) { updateColumns(geo.size.width) }
+            .onChange(of: PF.gridCell) { updateColumns(geo.size.width) }
+        }
+    }
+
+    private func updateColumns(_ width: CGFloat) {
+        b.gridColumns = max(1, Int((width - 2 * pad + spacing) / (PF.gridCell + spacing)))
+    }
+}
+
+private struct GridCell: View {
+    let item: FileItem
+    let selected: Bool
+    private var b: Browser { Browser.shared }
+    @ViewState private var hover = false
+    @ViewState private var dropTarget = false
+
+    var body: some View {
+        VStack(spacing: 4) {
+            FileIcon(item: item, size: PF.gridIcon, thumbnail: true)
+                .frame(width: PF.gridIcon + 8, height: PF.gridIcon + 8)
+                .background(selected || dropTarget ? PT.pressedBg : Color.clear)
+                .pBorder(selected || dropTarget ? PT.pressedBorder : Color.clear)
+            Text(item.name)
+                .font(.system(size: PF.listSmall, weight: selected ? .semibold : .regular))
+                .foregroundStyle(selected ? PT.fg : PT.text)
+                .multilineTextAlignment(.center)
+                .lineLimit(2)
+                .truncationMode(.middle)
+                .padding(.horizontal, 4)
+                .padding(.vertical, 1)
+                .background(selected ? PT.link : Color.clear)
+        }
+        .padding(4)
+        .frame(width: PF.gridCell, height: PF.gridCell + 12, alignment: .top)
+        .background(hover && !selected ? PT.link.opacity(0.08) : Color.clear)
+        .opacity(item.isHidden ? 0.6 : 1)
+        .contentShape(Rectangle())
+        .onHover { hover = $0 }
+        .onTapGesture { b.click(item) }
+        .onDrag { b.dragProvider(item) }
+        .if(item.isFolder) { $0.onDrop(of: [.fileURL], isTargeted: $dropTarget) { b.drop($0, into: item.url) } }
+        .contextMenu { ItemMenu(item: item) }
+        .help(item.name)
+    }
+}
+
+/// Ikonet til en fil, eller et miniatyrbilde når [thumbnail] er sann og macOS kan lage et.
+struct FileIcon: View {
+    let item: FileItem
+    let size: CGFloat
+    var thumbnail = false
+    @ViewState private var thumb: NSImage?
+
+    var body: some View {
+        Image(nsImage: thumb ?? IconCache.icon(item.path))
+            .resizable()
+            .interpolation(.high)
+            .aspectRatio(contentMode: .fit)
+            .frame(width: size, height: size)
+            .task(id: "\(item.path)|\(size)|\(thumbnail)") {
+                thumb = nil
+                guard thumbnail, !item.isFolder, !item.isPackage else { return }
+                thumb = await Thumbs.get(item, size: size)
+            }
+    }
+}
+
+// MARK: - Menyer
+
+/// Høyreklikk på en fil. Handlingene gjelder hele utvalget når filen er med i det.
+private struct ItemMenu: View {
+    let item: FileItem
+    private var b: Browser { Browser.shared }
+
+    var body: some View {
+        let targets = b.targets(for: item)
+        Button(L("menu_open")) { b.open(targets) }
+        if !item.isFolder {
+            Button(L("menu_open_with")) { UIState.shared.present(OpenWithDialog(items: targets)) }
+        }
+        Button(L("menu_quick_look")) {
+            if !b.selection.contains(item.path) { b.selectOnly(item.path) }
+            b.toggleQuickLook()
+        }
+        Divider()
+        Button(L("menu_get_info")) { presentInfo(item) }
+        Button(L("menu_rename")) { presentRename(item) }
+        Button(L("menu_duplicate")) { b.duplicate(targets) }
+        Divider()
+        Button(L("menu_copy")) { b.copyToPasteboard(targets) }
+        Button(L("menu_copy_path")) { b.copyPaths(targets) }
+        Divider()
+        Button(L("menu_reveal_in_finder")) { b.revealInFinder(targets) }
+        if item.isFolder {
+            Button(L("menu_open_in_terminal")) { b.openInTerminal(item.url) }
+            if b.tabbyApp != nil { Button(L("menu_open_in_tabby")) { b.openInTabby(item.url) } }
+            if b.claudeCLI != nil { Button(L("menu_open_in_claude")) { b.openInClaude(item.url) } }
+            Button(b.isFavourite(item.url) ? L("menu_remove_favourite") : L("menu_add_favourite")) { b.toggleFavourite(item.url) }
+        }
+        Divider()
+        Button(L("menu_trash")) { b.trash(targets) }
+    }
+}
+
+/// Høyreklikk på tomt område i mappen.
+private struct FolderMenu: View {
+    private var b: Browser { Browser.shared }
+
+    var body: some View {
+        Button(L("menu_new_folder")) { presentNewFolder() }
+        Button(L("menu_paste")) { b.paste(move: false) }
+        Divider()
+        Button(b.showHidden ? L("hidden_hide") : L("hidden_show")) { b.showHidden.toggle() }
+        Menu(L("menu_sort_by")) {
+            ForEach([SortKey.name, .modified, .size, .kind], id: \.self) { k in
+                Button {
+                    b.setSort(k)
+                } label: {
+                    if b.sortKey == k { Label(sortLabel(k), systemImage: "checkmark") } else { Text(sortLabel(k)) }
+                }
+            }
+            Divider()
+            Button {
+                b.foldersFirst.toggle()
+            } label: {
+                if b.foldersFirst { Label(L("menu_folders_first"), systemImage: "checkmark") } else { Text(L("menu_folders_first")) }
+            }
+        }
+        Divider()
+        Button(L("menu_copy_path")) { b.copyPaths([]) }
+        Button(L("menu_open_in_terminal")) { b.openInTerminal(b.url) }
+        if b.tabbyApp != nil { Button(L("menu_open_in_tabby")) { b.openInTabby(b.url) } }
+        if b.claudeCLI != nil { Button(L("menu_open_in_claude")) { b.openInClaude(b.url) } }
+        Button(L("menu_reveal_in_finder")) { b.revealInFinder([]) }
+        Divider()
+        Button(b.isFavourite(b.url) ? L("menu_remove_favourite") : L("menu_add_favourite")) { b.toggleFavourite(b.url) }
+    }
+
+    private func sortLabel(_ k: SortKey) -> String {
+        switch k {
+        case .name: return L("col_name")
+        case .modified: return L("col_modified")
+        case .size: return L("col_size")
+        case .kind: return L("col_kind")
+        }
+    }
+}
