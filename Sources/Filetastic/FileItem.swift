@@ -49,10 +49,12 @@ struct FileItem: Identifiable, Hashable, Sendable {
     }
 
     /// Innholdet i en mappe (også skjulte filer; de filtreres bort i visningen).
+    /// En lenke til en mappe (som ~/OneDrive → ~/Library/CloudStorage/…) leses via målet, siden
+    /// contentsOfDirectory ikke følger en lenke som er siste ledd i stien. Filene beholder stien gjennom lenken.
     static func list(_ dir: URL) throws -> [FileItem] {
         try FileManager.default
-            .contentsOfDirectory(at: dir, includingPropertiesForKeys: Array(keys), options: [])
-            .map(FileItem.init)
+            .contentsOfDirectory(at: dir.resolvingSymlinksInPath(), includingPropertiesForKeys: Array(keys), options: [])
+            .map { FileItem(url: dir.appendingPathComponent($0.lastPathComponent)) }
     }
 }
 
