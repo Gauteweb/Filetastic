@@ -1,62 +1,71 @@
 # Filetastic
 
-Filutforsker for macOS med adresselinje som i en nettleser og én knapp for å vise skjulte filer.
-Samme utseende og temaer som [FediMactastic](https://github.com/Gauteweb/FediMactastic): fem
-fargetemaer (blått som standard) med skarpe hjørner og tynn kantlinje, og bakgrunnsbildet med slør
-om du slår det på. Grensesnittet er på norsk (bokmål) når macOS bruker norsk, ellers på engelsk.
+A file explorer for macOS with a browser-style address bar and a single button for showing hidden
+files. Same look and themes as [FediMactastic](https://github.com/Gauteweb/FediMactastic): five
+colour themes (blue by default) with sharp corners and thin borders, and an optional veiled
+background image. The interface is in Norwegian (Bokmål) when macOS uses Norwegian, and in English
+otherwise.
 
-![Filetastic med favoritter og steder til venstre og fillisten til høyre](docs/Filetastic.jpg)
+![Filetastic with favourites and locations on the left and the file list on the right](docs/Filetastic.jpg)
 
-## Installere med Homebrew
+## Install with Homebrew
 
 ```bash
 brew install gauteweb/tap/filetastic
 open "$(brew --prefix filetastic)/Filetastic.app"
 ```
 
-Homebrew bygger appen fra kildekoden (krever Command Line Tools). Vil du ha den i Launchpad og
-Spotlight, kan du lage en snarvei:
+Homebrew builds the app from source (requires the Command Line Tools). To find it in Launchpad and
+Spotlight, add a link in `~/Applications`:
 
 ```bash
 mkdir -p ~/Applications && ln -sf "$(brew --prefix filetastic)/Filetastic.app" ~/Applications/
 ```
 
-## Bygge og starte
+## Build and run
 
-Krever macOS 14 eller nyere og bare **Command Line Tools** (ikke hele Xcode):
+Requires macOS 14 or later and only the **Command Line Tools** (not the full Xcode):
 
 ```bash
-./build-app.sh             # bygger Filetastic.app
+./build-app.sh             # builds Filetastic.app
 open Filetastic.app
-./build-app.sh --install   # bygger og kopierer appen til ~/Applications
+./build-app.sh --install   # builds and copies the app to ~/Applications
 ```
 
-`CONFIG=debug ./build-app.sh` gir et debug-bygg.
+`CONFIG=debug ./build-app.sh` gives a debug build.
 
-## Funksjoner
+Builds made from a git checkout are development builds: they get their own bundle ID
+(`app.feditastic.filetastic.dev`) and are named “Filetastic Dev”, so they don’t take over the
+permissions or settings of the version installed with Homebrew. `FILETASTIC_DEV=0` or `1` overrides
+this.
 
-- Adresselinje du kan skrive en sti i (⌘L), tilbake/fremover/opp og filter for mappen som vises.
-- Liste- eller symbolvisning, sortering på navn, endringsdato, størrelse eller type, mapper først.
-- Vis eller skjul skjulte filer med én knapp.
-- Quick Look med mellomrom, og piltastene blar i fillisten mens forhåndsvisningen er åpen.
-- Sidepanel med favoritter og tilkoblede disker. Høyreklikk på en mappe for å legge den til eller
-  fjerne den fra favorittene. Papirkurven ligger nederst; slipp filer på den for å kaste dem, og
-  høyreklikk eller trykk ⇧⌘⌫ for å tømme den (etter at du har bekreftet).
-- Kopier, lim inn, dupliser, endre navn, ny mappe, dra og slipp (⌥ kopierer), og ⌘Z angrer.
-- ⌘⌫ eller Delete (⌦) flytter til papirkurven. ⇧⌦ sletter permanent etter at du har bekreftet.
-- Bunnlinjen viser antall objekter, ledig plass og samlet størrelse på det som er valgt
-  (mapper telles med alt innhold).
-- Åpne en mappe i Terminal, i [Tabby](https://tabby.sh) og i Claude Code (når de er installert).
-  Claude Code starter i Tabby om Tabby finnes, ellers i Terminal.
-- Tema-dialog med fem temaer, tekststørrelse for fillisten og valg for å vise bakgrunnsbildet
-  (av som standard).
+## Features
 
-## Tilgang til beskyttede mapper
+- An address bar you can type a path into (⌘L), back/forward/up, and a filter for the current folder.
+- List or icon view, sorting by name, date modified, size or kind, with folders first.
+- Show or hide hidden files with one button.
+- Quick Look with the space bar; the arrow keys move through the file list while the preview is open.
+- A sidebar with favourites and connected disks. Right-click a folder to add it to or remove it from
+  the favourites. The Trash sits at the bottom: drop files on it to move them there, and right-click
+  it or press ⇧⌘⌫ to empty it (after you confirm).
+- Copy, paste, duplicate, rename, new folder, drag and drop (⌥ copies), and ⌘Z to undo.
+- ⌘⌫ or Delete (⌦) moves items to the Trash. ⇧⌦ deletes them permanently after you confirm.
+- The status bar shows the number of items, free space and the total size of the selection
+  (folders are counted with all their contents).
+- Open a folder in Terminal, in [Tabby](https://tabby.sh) or in Claude Code (when installed).
+  Claude Code starts in Tabby if Tabby is installed, otherwise in Terminal.
+- A theme dialog with five themes, text size for the file list and an option to show the background
+  image (off by default).
 
-macOS spør første gang Filetastic åpner Skrivebord, Dokumenter eller Nedlastinger. For å se
-papirkurven og andre beskyttede mapper må du gi Filetastic «Full disktilgang» under
-**Systeminnstillinger → Personvern og sikkerhet**, og starte appen på nytt.
+## Access to protected folders
 
-## Lisens
+macOS asks the first time Filetastic opens Desktop, Documents or Downloads. To browse the Trash and
+other protected folders, give Filetastic “Full Disk Access” under
+**System Settings → Privacy & Security**, then restart the app.
 
-GPL-3.0-or-later. Se [LICENSE](LICENSE).
+The app is not signed with a Developer ID certificate, so macOS treats each new version as a new
+app. After `brew upgrade filetastic`, turn Full Disk Access off and on again for Filetastic.
+
+## Licence
+
+GPL-3.0-or-later. See [LICENSE](LICENSE).
