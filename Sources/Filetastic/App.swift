@@ -103,10 +103,12 @@ final class UIState {
 @MainActor
 private var editingText: NSTextView? { NSApp.keyWindow?.firstResponder as? NSTextView }
 
-/// Kjører en menykommando på filutforskeren, men ikke mens en dialog er åpen.
+/// Kjører en menykommando på filutforskeren, men ikke mens en dialog er åpen. I visningen med to trær
+/// virker bare kommandoene merket [dual] (de andre gjelder fillisten, som da er skjult).
 @MainActor
-private func run(_ action: (Browser) -> Void) {
+private func run(dual: Bool = false, _ action: (Browser) -> Void) {
     guard UIState.shared.dialogs.isEmpty else { return }
+    if Browser.shared.dualTree && !dual { return }
     action(Browser.shared)
 }
 
@@ -159,12 +161,14 @@ struct AppCommands: Commands {
             .keyboardShortcut("v", modifiers: [.command, .option])
         }
         CommandGroup(replacing: .toolbar) {
-            Button(L("menu_as_list")) { run { $0.viewMode = .list } }
+            Button(L("menu_as_list")) { run(dual: true) { $0.viewMode = .list; $0.dualTree = false } }
                 .keyboardShortcut("1")
-            Button(L("menu_as_icons")) { run { $0.viewMode = .grid } }
+            Button(L("menu_as_icons")) { run(dual: true) { $0.viewMode = .grid; $0.dualTree = false } }
                 .keyboardShortcut("2")
+            Button(L("menu_dual")) { run(dual: true) { $0.dualTree.toggle() } }
+                .keyboardShortcut("3")
             Divider()
-            Button(L("menu_toggle_hidden")) { run { $0.showHidden.toggle() } }
+            Button(L("menu_toggle_hidden")) { run(dual: true) { $0.showHidden.toggle() } }
                 .keyboardShortcut(".", modifiers: [.command, .shift])
             Button(L("menu_folders_first")) { run { $0.foldersFirst.toggle() } }
             Button(L("menu_toggle_sidebar")) { run { $0.showSidebar.toggle() } }
@@ -172,7 +176,7 @@ struct AppCommands: Commands {
             Divider()
             Button(L("menu_filter")) { run { $0.focusFilter() } }
                 .keyboardShortcut("f")
-            Button(L("menu_theme")) { run { _ in UIState.shared.present(ThemePickerDialog()) } }
+            Button(L("menu_theme")) { run(dual: true) { _ in UIState.shared.present(ThemePickerDialog()) } }
             Divider()
         }
         CommandMenu(L("menu_go")) {
@@ -192,7 +196,11 @@ struct AppCommands: Commands {
             Divider()
             Button(L("menu_go_to_address")) { run { $0.focusAddress() } }
                 .keyboardShortcut("l")
-            Button(L("menu_refresh")) { run { $0.reload() } }
+            Button(L("menu_refresh")) {
+                run(dual: true) { b in
+                    if b.dualTree { DualTree.shared.left.reload(); DualTree.shared.right.reload() } else { b.reload() }
+                }
+            }
                 .keyboardShortcut("r")
         }
         CommandGroup(replacing: .appInfo) {
@@ -213,8 +221,14 @@ struct RootView: View {
         }
         .preferredColorScheme(PT.c.light ? .light : .dark)
         .tint(PT.link)
-        .navigationTitle(Browser.shared.url.lastPathComponent.isEmpty ? "/" : Browser.shared.url.lastPathComponent)
+        .navigationTitle(title)
         .background(WindowConfigurator())
+    }
+
+    private var title: String {
+        let b = Browser.shared
+        if b.dualTree { return L("dual_title") }
+        return b.url.lastPathComponent.isEmpty ? "/" : b.url.lastPathComponent
     }
 
     @ViewBuilder
@@ -311,7 +325,7 @@ private struct WindowConfigurator: NSViewRepresentable {
 
     #if DEBUG
     /// Bare for utvikling: FILETASTIC_SNAPSHOT=fil.png lagrer et bilde av vinduet etter oppstart
-    /// (FILETASTIC_GO=sti, FILETASTIC_THEME=tema og FILETASTIC_GRID=1 velger hva som vises).
+    /// (FILETASTIC_GO=sti, FILETASTIC_THEME=tema, FILETASTIC_GRID=1 og FILETASTIC_DUAL=1 velger hva som vises).
     private func debugSnapshot(_ w: NSWindow) {
         let env = ProcessInfo.processInfo.environment
         guard let out = env["FILETASTIC_SNAPSHOT"] else { return }
@@ -319,6 +333,7 @@ private struct WindowConfigurator: NSViewRepresentable {
         if let p = env["FILETASTIC_GO"] { Browser.shared.goTo(address: p) }
         if env["FILETASTIC_GRID"] != nil { Browser.shared.viewMode = .grid }
         if env["FILETASTIC_HIDDEN"] != nil { Browser.shared.showHidden = true }
+        if env["FILETASTIC_DUAL"] != nil { Browser.shared.dualTree = true }
         DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) {
             if env["FILETASTIC_SELECT"] != nil { Browser.shared.moveSelection(2, extend: false) }
             if env["FILETASTIC_DIALOG"] == "theme" { UIState.shared.present(ThemePickerDialog()) }

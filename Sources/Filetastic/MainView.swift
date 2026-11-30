@@ -8,11 +8,15 @@ struct MainView: View {
     var body: some View {
         VStack(spacing: 0) {
             TopBar()
-            HStack(spacing: 0) {
-                if b.showSidebar {
-                    Sidebar()
+            if b.dualTree {
+                DualTreeView()
+            } else {
+                HStack(spacing: 0) {
+                    if b.showSidebar {
+                        Sidebar()
+                    }
+                    ContentArea()
                 }
-                ContentArea()
             }
             StatusBar()
         }
@@ -27,23 +31,41 @@ private struct TopBar: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 2) {
-                TopIconButton(icon: "sidebar.left", help: L("menu_toggle_sidebar") + " (⌥⌘S)", active: b.showSidebar) {
-                    b.showSidebar.toggle()
+                if b.dualTree {
+                    Image(systemName: "rectangle.split.2x1")
+                        .font(.system(size: 16))
+                        .foregroundStyle(PT.topBarText)
+                        .padding(.horizontal, 8)
+                    Text(L("dual_hint"))
+                        .font(.system(size: PF.small))
+                        .foregroundStyle(PT.muted)
+                        .lineLimit(2)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.trailing, 6)
+                } else {
+                    TopIconButton(icon: "sidebar.left", help: L("menu_toggle_sidebar") + " (⌥⌘S)", active: b.showSidebar) {
+                        b.showSidebar.toggle()
+                    }
+                    .padding(.trailing, 4)
+                    TopIconButton(icon: "chevron.left", help: L("back") + " (⌘[)", enabled: b.canGoBack) { b.goBack() }
+                    TopIconButton(icon: "chevron.right", help: L("forward") + " (⌘])", enabled: b.canGoForward) { b.goForward() }
+                    TopIconButton(icon: "arrow.up", help: L("up") + " (⌘↑)", enabled: b.canGoUp) { b.goUp() }
+                    AddressBar()
+                        .padding(.horizontal, 6)
+                    FilterField()
+                        .frame(width: 170)
+                        .padding(.trailing, 6)
                 }
-                .padding(.trailing, 4)
-                TopIconButton(icon: "chevron.left", help: L("back") + " (⌘[)", enabled: b.canGoBack) { b.goBack() }
-                TopIconButton(icon: "chevron.right", help: L("forward") + " (⌘])", enabled: b.canGoForward) { b.goForward() }
-                TopIconButton(icon: "arrow.up", help: L("up") + " (⌘↑)", enabled: b.canGoUp) { b.goUp() }
-                AddressBar()
-                    .padding(.horizontal, 6)
-                FilterField()
-                    .frame(width: 170)
-                    .padding(.trailing, 6)
-                TopIconButton(icon: "list.bullet", help: L("menu_as_list") + " (⌘1)", active: b.viewMode == .list) {
+                TopIconButton(icon: "list.bullet", help: L("menu_as_list") + " (⌘1)", active: !b.dualTree && b.viewMode == .list) {
                     b.viewMode = .list
+                    b.dualTree = false
                 }
-                TopIconButton(icon: "square.grid.2x2", help: L("menu_as_icons") + " (⌘2)", active: b.viewMode == .grid) {
+                TopIconButton(icon: "square.grid.2x2", help: L("menu_as_icons") + " (⌘2)", active: !b.dualTree && b.viewMode == .grid) {
                     b.viewMode = .grid
+                    b.dualTree = false
+                }
+                TopIconButton(icon: "rectangle.split.2x1", help: L("menu_dual") + " (⌘3)", active: b.dualTree) {
+                    b.dualTree.toggle()
                 }
                 .padding(.trailing, 4)
                 TopIconButton(
@@ -407,7 +429,7 @@ private struct StatusBar: View {
         VStack(spacing: 0) {
             PDivider()
             HStack(spacing: 6) {
-                Text(summary)
+                Text(b.dualTree ? L("dual_status") : summary)
                 Spacer()
                 if b.showHidden {
                     Image(systemName: "eye").font(.system(size: 10))

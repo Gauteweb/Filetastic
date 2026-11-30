@@ -43,6 +43,9 @@ this.
 
 - An address bar you can type a path into (⌘L), back/forward/up, and a filter for the current folder.
 - List or icon view, sorting by name, date modified, size or kind, with folders first.
+- Two trees side by side (⌘3 or the button next to the view buttons): expand folders in each tree and
+  drag files from one to the other (⌥ copies), or select files and use Move/Copy in the middle. Files
+  go into the folder selected in the other tree, or to the top of that tree.
 - Show or hide hidden files with one button.
 - Quick Look with the space bar; the arrow keys move through the file list while the preview is open.
 - A sidebar with favourites and connected disks. Right-click a folder to add it to or remove it from

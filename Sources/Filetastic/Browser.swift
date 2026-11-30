@@ -71,6 +71,9 @@ final class Browser {
         }
     }
     var viewMode: ViewMode { didSet { save(viewMode.rawValue, "view_mode") } }
+    /// To mappetrær side om side i stedet for fillisten (⌘3). Utvalget i fillisten tømmes, så menykommandoer
+    /// ikke virker på filer som ikke vises.
+    var dualTree = false { didSet { if dualTree { selection = [] } } }
     var showSidebar: Bool { didSet { save(showSidebar, "show_sidebar") } }
     /// Stiene til favorittene i sidepanelet, i rekkefølge.
     private(set) var favouritePaths: [String] { didSet { save(favouritePaths, "favourites") } }

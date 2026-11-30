@@ -1,0 +1,583 @@
+import AppKit
+import SwiftUI
+
+/// To mappetrær side om side (⌘3). Filer flyttes mellom dem ved å dra dem over, eller med knappene i midten.
+@MainActor @Observable
+final class DualTree {
+    static let shared = DualTree()
+
+    let left: TreePane
+    let right: TreePane
+    /// Treet som sist ble klikket i (det får tastaturet).
+    var activeIsLeft = true
+
+    private init() {
+        left = TreePane(key: "dual_left", fallback: Browser.shared.url)
+        right = TreePane(key: "dual_right", fallback: FileManager.default.homeDirectoryForCurrentUser)
+    }
+
+    func other(_ pane: TreePane) -> TreePane { pane === left ? right : left }
+
+    /// Flytter eller kopierer det som er valgt i [from] til målmappen i det andre treet.
+    func send(from: TreePane, move: Bool) {
+        let items = from.selectedItems
+        guard !items.isEmpty else { NSSound.beep(); return }
+        Browser.shared.transfer(items.map(\.url), to: other(from).target, move: move)
+        if move { from.selection = [] }
+    }
+}
+
+/// Et mappetre: en rotmappe der mapper kan foldes ut. Mappene som vises følges med på, så treet
+/// oppdateres når filer flyttes inn eller ut (også fra det andre treet eller fra Finder).
+@MainActor @Observable
+final class TreePane {
+    struct Row: Identifiable {
+        let id: String
+        let depth: Int
+        var item: FileItem?
+        /// En linje uten fil: «Laster …», «Mappen er tom» eller en feilmelding.
+        var note: String?
+        var isError = false
+    }
+
+    private(set) var root: URL
+    private(set) var expanded: Set<String> = []
+    private(set) var children: [String: [FileItem]] = [:]
+    private(set) var errors: [String: LoadError] = [:]
+    var selection: Set<String> = []
+    private(set) var scrollTarget: String?
+    private(set) var scrollTick = 0
+
+    @ObservationIgnored private let key: String
+    @ObservationIgnored private var anchor: String?
+    @ObservationIgnored private var cursor: String?
+    @ObservationIgnored private var watchers: [String: DirWatcher] = [:]
+    @ObservationIgnored private var dirty: Set<String> = []
+    @ObservationIgnored private var reloadWork: DispatchWorkItem?
+
+    init(key: String, fallback: URL) {
+        self.key = key
+        var start = fallback
+        var isDir: ObjCBool = false
+        if let saved = UserDefaults.standard.string(forKey: key),
+           FileManager.default.fileExists(atPath: saved, isDirectory: &isDir), isDir.boolValue {
+            start = URL(fileURLWithPath: saved)
+        }
+        root = start.standardizedFileURL
+        load(root.path)
+    }
+
+    // MARK: Rot
+
+    var canGoUp: Bool { root.path != "/" }
+
+    func setRoot(_ url: URL) {
+        let u = url.standardizedFileURL
+        guard u.path != root.path else { return }
+        let old = root.path
+        root = u
+        expanded = []
+        children = [:]
+        errors = [:]
+        watchers = [:]
+        selection = []
+        anchor = nil
+        cursor = nil
+        UserDefaults.standard.set(u.path, forKey: key)
+        // Mappen man kom fra foldes ut når man går opp, så man ser hvor man var
+        if old.hasPrefix(u.path == "/" ? "/" : u.path + "/") {
+            var p = URL(fileURLWithPath: old)
+            var chain: [String] = []
+            while p.path != u.path && p.path != "/" {
+                chain.append(p.path)
+                p = p.deletingLastPathComponent().standardizedFileURL
+            }
+            for c in chain { expanded.insert(c); load(c) }
+            selectOnly(old)
+        }
+        load(u.path)
+    }
+
+    func goUp() { if canGoUp { setRoot(root.deletingLastPathComponent()) } }
+
+    /// Skrevet sti: en mappe blir roten, en fil vises i mappen sin. Gir false når stien ikke finnes.
+    func goTo(address raw: String) -> Bool {
+        var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !s.isEmpty else { return false }
+        s = (s as NSString).expandingTildeInPath
+        if !s.hasPrefix("/") { s = root.appendingPathComponent(s).path }
+        let target = URL(fileURLWithPath: s).standardizedFileURL
+        var isDir: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: target.path, isDirectory: &isDir) else { return false }
+        if isDir.boolValue { setRoot(target) } else { setRoot(target.deletingLastPathComponent()); selectOnly(target.path) }
+        return true
+    }
+
+    // MARK: Innlesing
+
+    private func load(_ path: String) {
+        if watchers[path] == nil {
+            watchers[path] = DirWatcher(path: path) { [weak self] in self?.scheduleReload(path) }
+        }
+        let dir = URL(fileURLWithPath: path)
+        Task {
+            let result = await Task.detached(priority: .userInitiated) {
+                Result { try FileItem.list(dir) }
+            }.value
+            guard path == root.path || expanded.contains(path) else { return }
+            switch result {
+            case .success(let list):
+                children[path] = list.sorted { a, b in
+                    if a.isFolder != b.isFolder { return a.isFolder }
+                    return a.name.localizedStandardCompare(b.name) == .orderedAscending
+                }
+                errors[path] = nil
+            case .failure(let e):
+                children[path] = []
+                errors[path] = LoadError(e)
+            }
+            let paths = Set(itemRows.map(\.path))
+            let kept = selection.filter(paths.contains)
+            if kept != selection { selection = kept }
+        }
+    }
+
+    /// En mappe er endret på disken. Mange endringer på rad gir én ny innlesing.
+    private func scheduleReload(_ path: String) {
+        dirty.insert(path)
+        reloadWork?.cancel()
+        let w = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                let list = self.dirty
+                self.dirty = []
+                for p in list where p == self.root.path || self.expanded.contains(p) { self.load(p) }
+            }
+        }
+        reloadWork = w
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: w)
+    }
+
+    func reload() {
+        load(root.path)
+        for p in expanded { load(p) }
+    }
+
+    // MARK: Utfolding
+
+    func isExpanded(_ item: FileItem) -> Bool { expanded.contains(item.path) }
+
+    func toggle(_ item: FileItem) {
+        guard item.isFolder else { return }
+        if expanded.contains(item.path) { collapse(item.path) } else { expand(item.path) }
+    }
+
+    private func expand(_ path: String) {
+        expanded.insert(path)
+        load(path)
+    }
+
+    private func collapse(_ path: String) {
+        let prefix = path + "/"
+        let gone = expanded.filter { $0 == path || $0.hasPrefix(prefix) }
+        expanded.subtract(gone)
+        for p in gone {
+            children[p] = nil
+            errors[p] = nil
+            watchers[p] = nil
+        }
+        let inside = selection.filter { $0.hasPrefix(prefix) }
+        if !inside.isEmpty {
+            selection.subtract(inside)
+            selection.insert(path)
+            cursor = path
+            anchor = path
+        }
+    }
+
+    // MARK: Linjene i treet
+
+    var rows: [Row] {
+        var out: [Row] = []
+        let hidden = Browser.shared.showHidden
+        func add(_ dir: String, _ depth: Int) {
+            if let e = errors[dir] {
+                out.append(Row(id: "#" + dir, depth: depth, note: e.message, isError: true))
+                return
+            }
+            guard let list = children[dir] else {
+                out.append(Row(id: "#" + dir, depth: depth, note: L("dual_loading")))
+                return
+            }
+            let shown = list.filter { hidden || !$0.isHidden }
+            if shown.isEmpty {
+                out.append(Row(id: "#" + dir, depth: depth, note: L("empty_folder")))
+            }
+            for item in shown {
+                out.append(Row(id: item.path, depth: depth, item: item))
+                if item.isFolder && expanded.contains(item.path) { add(item.path, depth + 1) }
+            }
+        }
+        add(root.path, 0)
+        return out
+    }
+
+    var itemRows: [FileItem] { rows.compactMap(\.item) }
+
+    var selectedItems: [FileItem] { itemRows.filter { selection.contains($0.path) } }
+
+    /// Mappen filer fra det andre treet havner i: den valgte mappen når det er valgt nøyaktig én, ellers roten.
+    var target: URL {
+        if selection.count == 1, let item = selectedItems.first, item.isFolder { return item.url }
+        return root
+    }
+
+    // MARK: Utvalg
+
+    func selectOnly(_ path: String) {
+        selection = [path]
+        anchor = path
+        cursor = path
+        scrollTarget = path
+        scrollTick += 1
+    }
+
+    func clearSelection() {
+        selection = []
+        anchor = nil
+        cursor = nil
+    }
+
+    /// Klikk: ⌘ legger til/fjerner, ⇧ velger et område, dobbeltklikk folder ut en mappe eller åpner en fil.
+    func click(_ item: FileItem) {
+        let event = NSApp.currentEvent
+        let mods = event?.modifierFlags ?? []
+        if (event?.clickCount ?? 1) >= 2 && !mods.contains(.command) && !mods.contains(.shift) {
+            if item.isFolder { toggle(item) } else { NSWorkspace.shared.open(item.url) }
+            return
+        }
+        let list = itemRows
+        if mods.contains(.command) {
+            if selection.contains(item.path) { selection.remove(item.path) } else { selection.insert(item.path) }
+            anchor = item.path
+        } else if mods.contains(.shift), let a = anchor,
+                  let i = list.firstIndex(where: { $0.path == a }),
+                  let j = list.firstIndex(where: { $0.path == item.path }) {
+            selection = Set(list[min(i, j)...max(i, j)].map(\.path))
+        } else {
+            selection = [item.path]
+            anchor = item.path
+        }
+        cursor = item.path
+    }
+
+    func moveSelection(_ delta: Int, extend: Bool) {
+        let list = itemRows
+        guard !list.isEmpty else { return }
+        let current = cursor.flatMap { c in list.firstIndex { $0.path == c } }
+        let next = current.map { min(max($0 + delta, 0), list.count - 1) } ?? (delta > 0 ? 0 : list.count - 1)
+        let path = list[next].path
+        if extend, let a = anchor, let i = list.firstIndex(where: { $0.path == a }) {
+            selection = Set(list[min(i, next)...max(i, next)].map(\.path))
+            cursor = path
+            scrollTarget = path
+            scrollTick += 1
+        } else {
+            selectOnly(path)
+        }
+    }
+
+    /// → folder ut mappen, ← folder den inn eller går til mappen over.
+    func expandOrCollapse(open: Bool) {
+        guard let c = cursor, let item = itemRows.first(where: { $0.path == c }) else { moveSelection(1, extend: false); return }
+        if open {
+            if item.isFolder && !isExpanded(item) { expand(item.path) } else { moveSelection(1, extend: false) }
+        } else if item.isFolder && isExpanded(item) {
+            collapse(item.path)
+        } else {
+            let parent = item.url.deletingLastPathComponent().standardizedFileURL.path
+            if parent != root.path && expanded.contains(parent) { selectOnly(parent) }
+        }
+    }
+}
+
+// MARK: - Visning
+
+/// De to trærne med knappene for å flytte og kopiere mellom dem.
+struct DualTreeView: View {
+    private var d: DualTree { DualTree.shared }
+
+    var body: some View {
+        HStack(spacing: 0) {
+            TreePaneView(pane: d.left, isLeft: true)
+            middle
+            TreePaneView(pane: d.right, isLeft: false)
+        }
+        .padding(10)
+    }
+
+    private var middle: some View {
+        VStack(spacing: 8) {
+            Spacer()
+            PButton(text: L("dual_move_right"), enabled: !d.left.selection.isEmpty, help: L("dual_move_right_help"), expand: true) {
+                d.send(from: d.left, move: true)
+            }
+            PButton(text: L("dual_move_left"), enabled: !d.right.selection.isEmpty, help: L("dual_move_left_help"), expand: true) {
+                d.send(from: d.right, move: true)
+            }
+            PDivider(color: PT.border.opacity(0.4)).padding(.vertical, 4)
+            PButton(text: L("dual_copy_right"), enabled: !d.left.selection.isEmpty, help: L("dual_copy_right_help"), expand: true) {
+                d.send(from: d.left, move: false)
+            }
+            PButton(text: L("dual_copy_left"), enabled: !d.right.selection.isEmpty, help: L("dual_copy_left_help"), expand: true) {
+                d.send(from: d.right, move: false)
+            }
+            Spacer()
+        }
+        .frame(width: 112)
+        .padding(.horizontal, 10)
+    }
+}
+
+private struct TreePaneView: View {
+    let pane: TreePane
+    let isLeft: Bool
+    @FocusState private var focused: Bool
+    @ViewState private var dropTarget = false
+    @ViewState private var address = ""
+
+    private var active: Bool { DualTree.shared.activeIsLeft == isLeft }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            header
+            PDivider(color: PT.border.opacity(0.5))
+            tree
+            PDivider(color: PT.border.opacity(0.5))
+            footer
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(PT.fg.opacity(PT.panelAlpha))
+        .pBorder(dropTarget || (active && focused) ? PT.link : PT.border, dropTarget ? 2 : 1)
+        .focusable()
+        .focused($focused)
+        .focusEffectDisabled()
+        .onKeyPress(phases: .down) { handleKey($0) }
+        .onDrop(of: [.fileURL], isTargeted: $dropTarget) { Browser.shared.drop($0, into: pane.root) }
+        .onChange(of: focused) { if focused { DualTree.shared.activeIsLeft = isLeft } }
+        .onChange(of: pane.root, initial: true) { address = pane.root.path }
+        .onAppear { if isLeft { focused = true } }
+    }
+
+    // MARK: Toppen: opp, steder og sti
+
+    private var header: some View {
+        HStack(spacing: 4) {
+            TopIconButton(icon: "arrow.up", help: L("up"), enabled: pane.canGoUp) { pane.goUp() }
+            Menu {
+                Section(L("sidebar_favourites")) {
+                    ForEach(Browser.shared.favourites) { p in
+                        Button(p.name) { pane.setRoot(p.url) }
+                    }
+                }
+                Section(L("sidebar_locations")) {
+                    ForEach(Browser.shared.volumes) { p in
+                        Button(p.name) { pane.setRoot(p.url) }
+                    }
+                }
+            } label: {
+                Image(systemName: "folder").foregroundStyle(PT.topBarText)
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .padding(.horizontal, 6)
+            .help(L("dual_places"))
+            PField(placeholder: L("address_placeholder"), text: $address) {
+                if !pane.goTo(address: address) {
+                    NSSound.beep()
+                    UIState.shared.toast(L("error_path_not_found", address))
+                    address = pane.root.path
+                }
+                focused = true
+            }
+        }
+        .padding(6)
+        .background(PT.topBar.opacity(0.6))
+    }
+
+    // MARK: Treet
+
+    private var tree: some View {
+        GeometryReader { geo in
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(spacing: 0) {
+                        ForEach(pane.rows) { row in
+                            if let item = row.item {
+                                TreeRow(pane: pane, item: item, depth: row.depth, selected: pane.selection.contains(item.path)) {
+                                    focused = true
+                                }
+                                .id(item.path)
+                            } else if let note = row.note {
+                                Text(note)
+                                    .font(.system(size: PF.listSmall))
+                                    .italic()
+                                    .foregroundStyle(row.isError ? PT.red : PT.muted)
+                                    .lineLimit(2)
+                                    .padding(.leading, indent(row.depth) + 22)
+                                    .frame(maxWidth: .infinity, minHeight: PF.rowHeight, alignment: .leading)
+                            }
+                        }
+                    }
+                    .padding(.vertical, 4)
+                    .frame(maxWidth: .infinity, minHeight: geo.size.height, alignment: .top)
+                    .background(Color.clear.contentShape(Rectangle()).onTapGesture {
+                        pane.clearSelection()
+                        focused = true
+                    })
+                }
+                .onChange(of: pane.scrollTick) {
+                    if let t = pane.scrollTarget { proxy.scrollTo(t) }
+                }
+            }
+        }
+    }
+
+    // MARK: Bunnen: utvalg og mål
+
+    private var footer: some View {
+        HStack(spacing: 6) {
+            if !pane.selection.isEmpty {
+                Text(L("dual_selected", pane.selection.count))
+                Text("·")
+            }
+            Image(systemName: "arrow.down.to.line").font(.system(size: 10))
+            Text(L("dual_target", displayName(pane.target)))
+                .lineLimit(1)
+                .truncationMode(.middle)
+            Spacer(minLength: 0)
+        }
+        .font(.system(size: 12))
+        .foregroundStyle(PT.muted)
+        .padding(.horizontal, 10)
+        .frame(height: 26)
+        .help(L("dual_target_help"))
+    }
+
+    private func displayName(_ url: URL) -> String {
+        url.path == "/" ? "/" : FileManager.default.displayName(atPath: url.path)
+    }
+
+    // MARK: Tastatur
+
+    private func handleKey(_ p: KeyPress) -> KeyPress.Result {
+        let shift = p.modifiers.contains(.shift)
+        let cmd = p.modifiers.contains(.command)
+        switch p.key {
+        case .upArrow:
+            if cmd { pane.goUp() } else { pane.moveSelection(-1, extend: shift) }
+            return .handled
+        case .downArrow:
+            pane.moveSelection(1, extend: shift)
+            return .handled
+        case .rightArrow:
+            pane.expandOrCollapse(open: true)
+            return .handled
+        case .leftArrow:
+            pane.expandOrCollapse(open: false)
+            return .handled
+        case .escape:
+            pane.clearSelection()
+            return .handled
+        case .deleteForward where !cmd:
+            Browser.shared.trash(urls: pane.selectedItems.map(\.url))
+            return .handled
+        default:
+            return .ignored
+        }
+    }
+
+    private func indent(_ depth: Int) -> CGFloat { CGFloat(depth) * 16 + 6 }
+}
+
+private struct TreeRow: View {
+    let pane: TreePane
+    let item: FileItem
+    let depth: Int
+    let selected: Bool
+    let onClick: () -> Void
+    @ViewState private var hover = false
+    @ViewState private var dropTarget = false
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Group {
+                if item.isFolder {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundStyle(PT.muted)
+                        .rotationEffect(.degrees(pane.isExpanded(item) ? 90 : 0))
+                        .frame(width: 16, height: PF.rowHeight)
+                        .contentShape(Rectangle())
+                        .onTapGesture { pane.toggle(item) }
+                } else {
+                    Color.clear.frame(width: 16)
+                }
+            }
+            FileIcon(item: item, size: PF.listIcon)
+            Text(item.name)
+                .font(.system(size: PF.list, weight: selected ? .semibold : .regular))
+                .foregroundStyle(PT.text)
+                .lineLimit(1)
+                .truncationMode(.middle)
+            if item.isSymlink {
+                Image(systemName: "arrow.turn.up.right").font(.system(size: 9, weight: .bold)).foregroundStyle(PT.muted)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.leading, CGFloat(depth) * 16 + 6)
+        .padding(.trailing, 8)
+        .frame(height: PF.rowHeight)
+        .background(selected || dropTarget ? PT.pressedBg : hover ? PT.link.opacity(0.08) : Color.clear)
+        .pBorder(selected || dropTarget ? PT.pressedBorder : Color.clear)
+        .opacity(item.isHidden ? 0.6 : 1)
+        .padding(.horizontal, 4)
+        .contentShape(Rectangle())
+        .onHover { hover = $0 }
+        .onTapGesture {
+            onClick()
+            pane.click(item)
+        }
+        .onDrag { NSItemProvider(object: item.url as NSURL) }
+        .if(item.isFolder) { $0.onDrop(of: [.fileURL], isTargeted: $dropTarget) { Browser.shared.drop($0, into: item.url) } }
+        .help(item.path)
+        .contextMenu { menu }
+    }
+
+    @ViewBuilder private var menu: some View {
+        let targets = pane.selection.contains(item.path) ? pane.selectedItems : [item]
+        let d = DualTree.shared
+        if item.isFolder {
+            Button(pane.isExpanded(item) ? L("dual_collapse") : L("dual_expand")) { pane.toggle(item) }
+            Button(L("dual_set_root")) { pane.setRoot(item.url) }
+            Button(L("dual_open_other")) { d.other(pane).setRoot(item.url) }
+        } else {
+            Button(L("menu_open")) { NSWorkspace.shared.open(item.url) }
+        }
+        Divider()
+        Button(L("dual_move_to_other")) {
+            pane.selection = Set(targets.map(\.path))
+            d.send(from: pane, move: true)
+        }
+        Button(L("dual_copy_to_other")) {
+            pane.selection = Set(targets.map(\.path))
+            d.send(from: pane, move: false)
+        }
+        Divider()
+        Button(L("menu_copy_path")) { Browser.shared.copyPaths(targets) }
+        Button(L("menu_reveal_in_finder")) { Browser.shared.revealInFinder(targets) }
+        Divider()
+        Button(L("menu_trash")) { Browser.shared.trash(targets) }
+    }
+}
