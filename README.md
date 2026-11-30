@@ -48,6 +48,8 @@ this.
 
 - An address bar you can type a path into (⌘L), back/forward/up, and a filter for the current folder.
 - List or icon view, sorting by name, date modified, size or kind, with folders first.
+- Several windows at once (⌘N opens a new window in the current folder), each with its own folder,
+  history and selection.
 - Two trees side by side (⌘3 or the button next to the view buttons): expand folders in each tree and
   drag files from one to the other (⌥ copies), or select files and use Move/Copy in the middle. Files
   go into the folder selected in the other tree, or to the top of that tree.

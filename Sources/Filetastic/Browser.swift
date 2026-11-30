@@ -28,7 +28,21 @@ struct LoadError: Equatable {
 /// Tilstanden i filutforskeren: mappen som vises, historikken (tilbake/fremover), utvalget og innstillingene.
 @MainActor @Observable
 final class Browser {
-    static let shared = Browser()
+    /// Vinduet som har fokus. Menykommandoene og Quick Look virker på det.
+    static weak var active: Browser?
+    /// Mappen et nytt vindu skal åpne (den som vises i vinduet som hadde fokus).
+    static var pendingStart: URL?
+
+    /// Dialogene og meldingene i dette vinduet.
+    let ui = UIState()
+    /// De to trærne (⌘3) i dette vinduet. Lages først når de trengs.
+    var dual: DualTree {
+        if let d = dualStorage { return d }
+        let d = DualTree(browser: self)
+        dualStorage = d
+        return d
+    }
+    @ObservationIgnored private var dualStorage: DualTree?
 
     private(set) var url: URL
     private(set) var items: [FileItem] = [] { didSet { recompute() } }
@@ -75,8 +89,11 @@ final class Browser {
     /// ikke virker på filer som ikke vises.
     var dualTree = false { didSet { if dualTree { selection = [] } } }
     var showSidebar: Bool { didSet { save(showSidebar, "show_sidebar") } }
-    /// Stiene til favorittene i sidepanelet, i rekkefølge.
-    private(set) var favouritePaths: [String] { didSet { save(favouritePaths, "favourites") } }
+    /// Stiene til favorittene i sidepanelet, i rekkefølge. Felles for alle vinduene.
+    private var favouritePaths: [String] {
+        get { Favourites.shared.paths }
+        set { Favourites.shared.paths = newValue }
+    }
 
     /// Signaler til visningene (fokus og rulling).
     private(set) var focusListTick = 0
@@ -92,13 +109,14 @@ final class Browser {
     @ObservationIgnored private var reloadWork: DispatchWorkItem?
     @ObservationIgnored private var typeBuffer = ""
     @ObservationIgnored private var typeTime = Date.distantPast
-    @ObservationIgnored private var volumeObservers: [NSObjectProtocol] = []
+    @ObservationIgnored nonisolated(unsafe) private var volumeObservers: [NSObjectProtocol] = []
     @ObservationIgnored private var sizeTask: Task<Void, Never>?
     @ObservationIgnored private var sizeGeneration = 0
     /// Det størrelsen sist ble regnet ut for (sti, størrelse og endringstid for hvert valgt element).
     @ObservationIgnored private var sizeSignature: [String] = []
 
-    private init() {
+    /// [start]: mappen vinduet åpner. Uten den brukes mappen som sist ble vist.
+    init(start: URL? = nil) {
         let d = UserDefaults.standard
         sortKey = SortKey(rawValue: d.string(forKey: "sort_key") ?? "") ?? .name
         ascending = d.object(forKey: "sort_ascending") as? Bool ?? true
@@ -106,22 +124,29 @@ final class Browser {
         showHidden = d.bool(forKey: "show_hidden")
         viewMode = ViewMode(rawValue: d.string(forKey: "view_mode") ?? "") ?? .list
         showSidebar = d.object(forKey: "show_sidebar") as? Bool ?? true
-        favouritePaths = d.stringArray(forKey: "favourites") ?? Place.builtIn.map(\.id)
 
-        var start = FileManager.default.homeDirectoryForCurrentUser
+        var first = FileManager.default.homeDirectoryForCurrentUser
         var isDir: ObjCBool = false
-        if let last = d.string(forKey: "last_path"), FileManager.default.fileExists(atPath: last, isDirectory: &isDir), isDir.boolValue {
-            start = URL(fileURLWithPath: last)
+        if let start {
+            first = start
+        } else if let last = d.string(forKey: "last_path"), FileManager.default.fileExists(atPath: last, isDirectory: &isDir), isDir.boolValue {
+            first = URL(fileURLWithPath: last)
         }
-        url = start.standardizedFileURL
+        url = first.standardizedFileURL
+        ui.browser = self
         load(select: nil)
 
         let nc = NSWorkspace.shared.notificationCenter
         for name in [NSWorkspace.didMountNotification, NSWorkspace.didUnmountNotification, NSWorkspace.didRenameVolumeNotification] {
-            volumeObservers.append(nc.addObserver(forName: name, object: nil, queue: .main) { _ in
-                MainActor.assumeIsolated { Browser.shared.volumes = Place.volumes() }
+            volumeObservers.append(nc.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.volumes = Place.volumes() }
             })
         }
+    }
+
+    deinit {
+        let nc = NSWorkspace.shared.notificationCenter
+        for o in volumeObservers { nc.removeObserver(o) }
     }
 
     private func save(_ value: Any, _ key: String) { UserDefaults.standard.set(value, forKey: key) }
@@ -259,7 +284,7 @@ final class Browser {
     /// Mappen er endret på disken: les den på nytt (litt forsinket, så mange endringer gir én oppdatering).
     private func scheduleReload() {
         reloadWork?.cancel()
-        let w = DispatchWorkItem { MainActor.assumeIsolated { Browser.shared.reload() } }
+        let w = DispatchWorkItem { [weak self] in MainActor.assumeIsolated { self?.reload() } }
         reloadWork = w
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: w)
     }
@@ -330,20 +355,21 @@ final class Browser {
         selectionSize = nil
         selectionSizing = true
         let generation = sizeGeneration
-        sizeTask = Task.detached(priority: .utility) {
+        sizeTask = Task.detached(priority: .utility) { [weak self] in
             var total = fileTotal
             for d in dirs {
                 if Task.isCancelled { return }
                 total += directorySize(d).bytes
             }
             if Task.isCancelled { return }
-            await MainActor.run { [total] in
-                let b = Browser.shared
-                guard b.sizeGeneration == generation else { return }
-                b.selectionSize = total
-                b.selectionSizing = false
-            }
+            await self?.finishSelectionSize(total, generation: generation)
         }
+    }
+
+    private func finishSelectionSize(_ total: Int64, generation: Int) {
+        guard sizeGeneration == generation else { return }
+        selectionSize = total
+        selectionSizing = false
     }
 
     /// Elementene en handling i høyreklikkmenyen gjelder: hele utvalget hvis [item] er med i det.
@@ -478,7 +504,9 @@ final class Browser {
 
     /// Claude Code-kommandoen, om den er installert. Apper startet fra Finder får ikke brukerens PATH,
     /// så vi ser etter de vanlige installasjonsstedene.
-    var claudeCLI: String? {
+    var claudeCLI: String? { Self.claudeCLIPath }
+
+    static var claudeCLIPath: String? {
         let home = FileManager.default.homeDirectoryForCurrentUser.path
         return [
             "\(home)/.local/bin/claude",
@@ -573,9 +601,9 @@ final class Browser {
         }
         if !moved.isEmpty {
             registerUndo(L("undo_trash")) { $0.restore(moved) }
-            UIState.shared.toast(Lp("toast_trashed", moved.count))
+            ui.toast(Lp("toast_trashed", moved.count))
         }
-        if let failed { UIState.shared.toast(failed) }
+        if let failed { ui.toast(failed) }
         selection = []
         reload()
     }
@@ -593,8 +621,8 @@ final class Browser {
                 failed = error.localizedDescription
             }
         }
-        if deleted > 0 { UIState.shared.toast(Lp("toast_deleted", deleted)) }
-        if let failed { UIState.shared.toast(failed) }
+        if deleted > 0 { ui.toast(Lp("toast_deleted", deleted)) }
+        if let failed { ui.toast(failed) }
         selection = []
         reload()
     }
@@ -613,27 +641,27 @@ final class Browser {
         let err = Pipe()
         p.standardError = err
         p.standardOutput = FileHandle.nullDevice
-        p.terminationHandler = { proc in
+        p.terminationHandler = { [weak self] proc in
             let message = String(data: err.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
             let ok = proc.terminationStatus == 0
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
+                    guard let self else { return }
                     if ok {
-                        UIState.shared.toast(L("toast_trash_emptied"))
+                        self.ui.toast(L("toast_trash_emptied"))
                     } else if message.contains("-1743") || message.contains("-10004") {
-                        UIState.shared.toast(L("error_empty_trash_automation"))
+                        self.ui.toast(L("error_empty_trash_automation"))
                     } else {
-                        UIState.shared.toast(message.trimmingCharacters(in: .whitespacesAndNewlines))
+                        self.ui.toast(message.trimmingCharacters(in: .whitespacesAndNewlines))
                     }
-                    let b = Browser.shared
-                    if b.url.path == Place.trash.id { b.reload() }
+                    if self.url.path == Place.trash.id { self.reload() }
                 }
             }
         }
         do {
             try p.run()
         } catch {
-            UIState.shared.toast(error.localizedDescription)
+            ui.toast(error.localizedDescription)
         }
     }
 
@@ -704,7 +732,7 @@ final class Browser {
                 try fm.copyItem(at: item.url, to: dest)
                 created.insert(dest.standardizedFileURL.path)
             } catch {
-                UIState.shared.toast(error.localizedDescription)
+                ui.toast(error.localizedDescription)
             }
         }
         if !created.isEmpty { selection = created }
@@ -718,7 +746,7 @@ final class Browser {
         let pb = NSPasteboard.general
         pb.clearContents()
         pb.writeObjects(list.map { $0.url as NSURL })
-        UIState.shared.toast(Lp("toast_copied_files", list.count))
+        ui.toast(Lp("toast_copied_files", list.count))
     }
 
     func copyPaths(_ list: [FileItem]) {
@@ -726,7 +754,7 @@ final class Browser {
         let pb = NSPasteboard.general
         pb.clearContents()
         pb.setString(paths.joined(separator: "\n"), forType: .string)
-        UIState.shared.toast(paths.count == 1 ? L("toast_path_copied") : Lp("toast_paths_copied", paths.count))
+        ui.toast(paths.count == 1 ? L("toast_path_copied") : Lp("toast_paths_copied", paths.count))
     }
 
     /// Limer inn filene på utklippstavlen i mappen som vises. [move]: flytt i stedet for å kopiere (⌥⌘V).
@@ -745,13 +773,13 @@ final class Browser {
                 let v = (try? $0.resourceValues(forKeys: [.volumeIdentifierKey]))?.volumeIdentifier as? NSObject
                 return v != nil && v == destVolume
             }
-            Browser.shared.transfer(urls, to: dest, move: sameVolume && !copyKey)
+            self.transfer(urls, to: dest, move: sameVolume && !copyKey)
         }
     }
 
     /// Filer sluppet på papirkurven i sidepanelet flyttes dit (kan angres med ⌘Z).
     func dropToTrash(_ providers: [NSItemProvider]) -> Bool {
-        loadURLs(providers) { Browser.shared.trash(urls: $0) }
+        loadURLs(providers) { [weak self] in self?.trash(urls: $0) }
     }
 
     /// Henter fil-URL-ene fra et slipp og kaller [done] på hovedtråden (ikke om slippet var tomt).
@@ -815,9 +843,9 @@ final class Browser {
                 reload()
             }
             if let e = errors.first {
-                UIState.shared.toast(e)
+                ui.toast(e)
             } else if !done.isEmpty {
-                UIState.shared.toast(Lp(move ? "toast_moved" : "toast_copied", done.count))
+                ui.toast(Lp(move ? "toast_moved" : "toast_copied", done.count))
             }
         }
     }
@@ -829,8 +857,20 @@ final class Browser {
             try NSWorkspace.shared.unmountAndEjectDevice(at: place.url)
             if url.path.hasPrefix(place.id) { goHome() }
         } catch {
-            UIState.shared.toast(error.localizedDescription)
+            ui.toast(error.localizedDescription)
         }
+    }
+}
+
+/// Stiene til favorittene i sidepanelet. Felles for alle vinduene, så en ny favoritt vises i alle.
+@MainActor @Observable
+final class Favourites {
+    static let shared = Favourites()
+
+    var paths: [String] { didSet { UserDefaults.standard.set(paths, forKey: "favourites") } }
+
+    private init() {
+        paths = UserDefaults.standard.stringArray(forKey: "favourites") ?? Place.builtIn.map(\.id)
     }
 }
 

@@ -6,10 +6,12 @@ struct DialogButton {
     let text: String
     var color: Color? = nil
     var enabled = true
+    /// Knappen lukker dialogen (før [action] kjøres).
+    var closes = false
     let action: () -> Void
 
     static func close(_ text: String = L("close")) -> DialogButton {
-        DialogButton(text: text) { UIState.shared.dismissDialog() }
+        DialogButton(text: text, closes: true) {}
     }
 }
 
@@ -42,6 +44,7 @@ struct PDialog<Content: View>: View {
     var buttons: [DialogButton]
     var width: CGFloat = 420
     @ViewBuilder let content: Content
+    @Environment(Browser.self) private var browser
 
     init(_ title: String, buttons: [DialogButton], width: CGFloat = 420, @ViewBuilder content: () -> Content) {
         self.title = title
@@ -61,7 +64,10 @@ struct PDialog<Content: View>: View {
             HStack(spacing: 4) {
                 Spacer()
                 ForEach(Array(buttons.enumerated()), id: \.offset) { _, b in
-                    PTextButton(text: b.text, color: b.color, enabled: b.enabled, action: b.action)
+                    PTextButton(text: b.text, color: b.color, enabled: b.enabled) {
+                        if b.closes { browser.ui.dismissDialog() }
+                        b.action()
+                    }
                 }
             }
         }
@@ -186,10 +192,11 @@ private struct NameDialog: View {
     @ViewState private var text = ""
     @ViewState private var error: String?
     @FocusState private var focused: Bool
+    @Environment(Browser.self) private var b
 
     var body: some View {
         PDialog(title, buttons: [
-            DialogButton(text: L("cancel")) { UIState.shared.dismissDialog() },
+            .close(L("cancel")),
             DialogButton(text: confirm, enabled: !text.trimmingCharacters(in: .whitespaces).isEmpty) { submit() },
         ]) {
             VStack(alignment: .leading, spacing: 8) {
@@ -223,77 +230,72 @@ private struct NameDialog: View {
         if let e = onSubmit(text) {
             error = e
         } else {
-            UIState.shared.dismissDialog()
+            b.ui.dismissDialog()
         }
     }
 }
 
-@MainActor
-func presentRename(_ item: FileItem) {
-    UIState.shared.present(NameDialog(title: L("rename_title"), initial: item.name, confirm: L("rename_confirm")) {
-        Browser.shared.rename(item, to: $0)
-    })
-}
-
-@MainActor
-func presentNewFolder() {
-    UIState.shared.present(NameDialog(title: L("new_folder_title"), initial: L("new_folder_default"), confirm: L("new_folder_confirm")) {
-        Browser.shared.createFolder(named: $0)
-    })
-}
-
-/// Spør før filer slettes permanent (⇧⌦). Escape eller «Avbryt» lar filene være.
-@MainActor
-func presentDeletePermanently(_ items: [FileItem]) {
-    guard !items.isEmpty else { return }
-    let message = items.count == 1 ? L("delete_one", items[0].name) : L("delete_many", items.count)
-    UIState.shared.present(PDialog(L("delete_title"), buttons: [
-        DialogButton(text: L("cancel")) { UIState.shared.dismissDialog() },
-        DialogButton(text: L("delete_confirm"), color: PT.red) {
-            UIState.shared.dismissDialog()
-            Browser.shared.deletePermanently(items)
-        },
-    ]) {
-        Text(message).foregroundStyle(PT.text).fixedSize(horizontal: false, vertical: true)
-    })
-}
-
-/// Spør før papirkurven tømmes. Er den tom (og vi kan se det), sier vi bare fra.
-@MainActor
-func presentEmptyTrash() {
-    let b = Browser.shared
-    let count = b.trashItemCount()
-    if count == 0 {
-        UIState.shared.toast(L("toast_trash_already_empty"))
-        return
+extension Browser {
+    func presentRename(_ item: FileItem) {
+        ui.present(NameDialog(title: L("rename_title"), initial: item.name, confirm: L("rename_confirm")) { [weak self] in
+            self?.rename(item, to: $0)
+        })
     }
-    let message = count.map { L("empty_trash_many", $0) } ?? L("empty_trash_unknown")
-    UIState.shared.present(PDialog(L("empty_trash_title"), buttons: [
-        DialogButton(text: L("cancel")) { UIState.shared.dismissDialog() },
-        DialogButton(text: L("empty_trash_confirm"), color: PT.red) {
-            UIState.shared.dismissDialog()
-            b.emptyTrash()
-        },
-    ]) {
-        Text(message).foregroundStyle(PT.text).fixedSize(horizontal: false, vertical: true)
-    })
-}
 
-@MainActor
-func presentInfo(_ item: FileItem) {
-    UIState.shared.present(FileInfoDialog(item: item))
+    func presentNewFolder() {
+        ui.present(NameDialog(title: L("new_folder_title"), initial: L("new_folder_default"), confirm: L("new_folder_confirm")) { [weak self] in
+            self?.createFolder(named: $0)
+        })
+    }
+
+    /// Spør før filer slettes permanent (⇧⌦). Escape eller «Avbryt» lar filene være.
+    func presentDeletePermanently(_ items: [FileItem]) {
+        guard !items.isEmpty else { return }
+        let message = items.count == 1 ? L("delete_one", items[0].name) : L("delete_many", items.count)
+        ui.present(PDialog(L("delete_title"), buttons: [
+            .close(L("cancel")),
+            DialogButton(text: L("delete_confirm"), color: PT.red, closes: true) { [weak self] in
+                self?.deletePermanently(items)
+            },
+        ]) {
+            Text(message).foregroundStyle(PT.text).fixedSize(horizontal: false, vertical: true)
+        })
+    }
+
+    /// Spør før papirkurven tømmes. Er den tom (og vi kan se det), sier vi bare fra.
+    func presentEmptyTrash() {
+        let count = trashItemCount()
+        if count == 0 {
+            ui.toast(L("toast_trash_already_empty"))
+            return
+        }
+        let message = count.map { L("empty_trash_many", $0) } ?? L("empty_trash_unknown")
+        ui.present(PDialog(L("empty_trash_title"), buttons: [
+            .close(L("cancel")),
+            DialogButton(text: L("empty_trash_confirm"), color: PT.red, closes: true) { [weak self] in
+                self?.emptyTrash()
+            },
+        ]) {
+            Text(message).foregroundStyle(PT.text).fixedSize(horizontal: false, vertical: true)
+        })
+    }
+
+    func presentInfo(_ item: FileItem) {
+        ui.present(FileInfoDialog(item: item))
+    }
 }
 
 // MARK: - Info
 
 private struct FileInfoDialog: View {
     let item: FileItem
+    @Environment(Browser.self) private var b
     @ViewState private var total: (bytes: Int64, files: Int)?
 
     var body: some View {
         PDialog(item.name, buttons: [
-            DialogButton(text: L("menu_copy_path")) { Browser.shared.copyPaths([item]) },
-            DialogButton(text: L("menu_reveal_in_finder")) { Browser.shared.revealInFinder([item]) },
+            DialogButton(text: L("menu_copy_path")) { b.copyPaths([item]) },
+            DialogButton(text: L("menu_reveal_in_finder")) { b.revealInFinder([item]) },
             .close(),
         ], width: 500) {
             VStack(alignment: .leading, spacing: 14) {
@@ -346,6 +348,7 @@ private struct FileInfoDialog: View {
 /// Programmene som kan åpne filen, med standardprogrammet først.
 struct OpenWithDialog: View {
     let items: [FileItem]
+    @Environment(Browser.self) private var b
 
     var body: some View {
         let first = items.first?.url
@@ -359,8 +362,8 @@ struct OpenWithDialog: View {
                 }
                 ForEach(ordered, id: \.self) { app in
                     AppRow(app: app, isDefault: app == standard) {
-                        UIState.shared.dismissDialog()
-                        Browser.shared.open(items, with: app)
+                        b.ui.dismissDialog()
+                        b.open(items, with: app)
                     }
                 }
             }

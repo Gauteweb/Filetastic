@@ -3,7 +3,7 @@ import SwiftUI
 
 /// Panelet med filene (liste eller symboler). Tar imot tastatur, utklippstavle og filer som slippes.
 struct ContentArea: View {
-    private var b: Browser { Browser.shared }
+    @Environment(Browser.self) private var b
     @FocusState private var focused: Bool
     @ViewState private var dropTarget = false
 
@@ -70,7 +70,7 @@ struct ContentArea: View {
             return .handled
         case .return:
             // Som i Finder: ↩ endrer navn, ⌘↓ eller dobbeltklikk åpner
-            if b.selection.count == 1, let item = b.selectedItems.first { presentRename(item) }
+            if b.selection.count == 1, let item = b.selectedItems.first { b.presentRename(item) }
             return .handled
         case .space:
             b.toggleQuickLook()
@@ -81,7 +81,7 @@ struct ContentArea: View {
         case .deleteForward where !cmd && !p.modifiers.contains(.option) && !p.modifiers.contains(.control):
             // ⌦ flytter til papirkurven, ⇧⌦ sletter permanent (etter bekreftelse)
             let items = b.selectedItems
-            if shift { presentDeletePermanently(items) } else { b.trash(items) }
+            if shift { b.presentDeletePermanently(items) } else { b.trash(items) }
             return .handled
         default:
             break
@@ -99,7 +99,7 @@ struct ContentArea: View {
 /// Mappen kunne ikke leses (mangler tilgang, finnes ikke …).
 private struct ErrorView: View {
     let error: LoadError
-    private var b: Browser { Browser.shared }
+    @Environment(Browser.self) private var b
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -147,7 +147,7 @@ private enum Col {
 }
 
 private struct FileListView: View {
-    private var b: Browser { Browser.shared }
+    @Environment(Browser.self) private var b
 
     var body: some View {
         VStack(spacing: 0) {
@@ -209,7 +209,7 @@ private struct FileListView: View {
 private struct FileRow: View {
     let item: FileItem
     let selected: Bool
-    private var b: Browser { Browser.shared }
+    @Environment(Browser.self) private var b
     @ViewState private var hover = false
     @ViewState private var dropTarget = false
 
@@ -264,7 +264,7 @@ private struct FileRow: View {
 // MARK: - Symbolvisning
 
 private struct FileGridView: View {
-    private var b: Browser { Browser.shared }
+    @Environment(Browser.self) private var b
     private let spacing: CGFloat = 6
     private let pad: CGFloat = 10
 
@@ -299,7 +299,7 @@ private struct FileGridView: View {
 private struct GridCell: View {
     let item: FileItem
     let selected: Bool
-    private var b: Browser { Browser.shared }
+    @Environment(Browser.self) private var b
     @ViewState private var hover = false
     @ViewState private var dropTarget = false
 
@@ -359,21 +359,21 @@ struct FileIcon: View {
 /// Høyreklikk på en fil. Handlingene gjelder hele utvalget når filen er med i det.
 private struct ItemMenu: View {
     let item: FileItem
-    private var b: Browser { Browser.shared }
+    @Environment(Browser.self) private var b
 
     var body: some View {
         let targets = b.targets(for: item)
         Button(L("menu_open")) { b.open(targets) }
         if !item.isFolder {
-            Button(L("menu_open_with")) { UIState.shared.present(OpenWithDialog(items: targets)) }
+            Button(L("menu_open_with")) { b.ui.present(OpenWithDialog(items: targets)) }
         }
         Button(L("menu_quick_look")) {
             if !b.selection.contains(item.path) { b.selectOnly(item.path) }
             b.toggleQuickLook()
         }
         Divider()
-        Button(L("menu_get_info")) { presentInfo(item) }
-        Button(L("menu_rename")) { presentRename(item) }
+        Button(L("menu_get_info")) { b.presentInfo(item) }
+        Button(L("menu_rename")) { b.presentRename(item) }
         Button(L("menu_duplicate")) { b.duplicate(targets) }
         Divider()
         Button(L("menu_copy")) { b.copyToPasteboard(targets) }
@@ -393,13 +393,13 @@ private struct ItemMenu: View {
 
 /// Høyreklikk på tomt område i mappen.
 private struct FolderMenu: View {
-    private var b: Browser { Browser.shared }
+    @Environment(Browser.self) private var b
 
     var body: some View {
         if b.url.path == Place.trash.id {
-            Button(L("menu_empty_trash")) { presentEmptyTrash() }
+            Button(L("menu_empty_trash")) { b.presentEmptyTrash() }
         } else {
-            Button(L("menu_new_folder")) { presentNewFolder() }
+            Button(L("menu_new_folder")) { b.presentNewFolder() }
             Button(L("menu_paste")) { b.paste(move: false) }
         }
         Divider()

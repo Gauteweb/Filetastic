@@ -4,16 +4,16 @@ import SwiftUI
 /// To mappetrær side om side (⌘3). Filer flyttes mellom dem ved å dra dem over, eller med knappene i midten.
 @MainActor @Observable
 final class DualTree {
-    static let shared = DualTree()
-
+    @ObservationIgnored unowned let browser: Browser
     let left: TreePane
     let right: TreePane
     /// Treet som sist ble klikket i (det får tastaturet).
     var activeIsLeft = true
 
-    private init() {
-        left = TreePane(key: "dual_left", fallback: Browser.shared.url)
-        right = TreePane(key: "dual_right", fallback: FileManager.default.homeDirectoryForCurrentUser)
+    init(browser: Browser) {
+        self.browser = browser
+        left = TreePane(key: "dual_left", fallback: browser.url, browser: browser)
+        right = TreePane(key: "dual_right", fallback: FileManager.default.homeDirectoryForCurrentUser, browser: browser)
     }
 
     func other(_ pane: TreePane) -> TreePane { pane === left ? right : left }
@@ -22,7 +22,7 @@ final class DualTree {
     func send(from: TreePane, move: Bool) {
         let items = from.selectedItems
         guard !items.isEmpty else { NSSound.beep(); return }
-        Browser.shared.transfer(items.map(\.url), to: other(from).target, move: move)
+        browser.transfer(items.map(\.url), to: other(from).target, move: move)
         if move { from.selection = [] }
     }
 }
@@ -49,14 +49,16 @@ final class TreePane {
     private(set) var scrollTick = 0
 
     @ObservationIgnored private let key: String
+    @ObservationIgnored unowned let browser: Browser
     @ObservationIgnored private var anchor: String?
     @ObservationIgnored private var cursor: String?
     @ObservationIgnored private var watchers: [String: DirWatcher] = [:]
     @ObservationIgnored private var dirty: Set<String> = []
     @ObservationIgnored private var reloadWork: DispatchWorkItem?
 
-    init(key: String, fallback: URL) {
+    init(key: String, fallback: URL, browser: Browser) {
         self.key = key
+        self.browser = browser
         var start = fallback
         var isDir: ObjCBool = false
         if let saved = UserDefaults.standard.string(forKey: key),
@@ -209,7 +211,7 @@ final class TreePane {
 
     var rows: [Row] {
         var out: [Row] = []
-        let hidden = Browser.shared.showHidden
+        let hidden = browser.showHidden
         func add(_ dir: String, _ depth: Int) {
             if let e = errors[dir] {
                 out.append(Row(id: "#" + dir, depth: depth, note: e.message, isError: true))
@@ -333,7 +335,8 @@ final class TreePane {
 
 /// De to trærne med knappene for å flytte og kopiere mellom dem.
 struct DualTreeView: View {
-    private var d: DualTree { DualTree.shared }
+    @Environment(Browser.self) private var b
+    private var d: DualTree { b.dual }
 
     var body: some View {
         HStack(spacing: 0) {
@@ -374,7 +377,8 @@ private struct TreePaneView: View {
     @ViewState private var dropTarget = false
     @ViewState private var address = ""
 
-    private var active: Bool { DualTree.shared.activeIsLeft == isLeft }
+    @Environment(Browser.self) private var b
+    private var active: Bool { b.dual.activeIsLeft == isLeft }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -391,8 +395,8 @@ private struct TreePaneView: View {
         .focused($focused)
         .focusEffectDisabled()
         .onKeyPress(phases: .down) { handleKey($0) }
-        .onDrop(of: [.fileURL], isTargeted: $dropTarget) { Browser.shared.drop($0, into: pane.root) }
-        .onChange(of: focused) { if focused { DualTree.shared.activeIsLeft = isLeft } }
+        .onDrop(of: [.fileURL], isTargeted: $dropTarget) { b.drop($0, into: pane.root) }
+        .onChange(of: focused) { if focused { b.dual.activeIsLeft = isLeft } }
         .onChange(of: pane.root, initial: true) { address = pane.root.path }
         .onAppear { if isLeft { focused = true } }
     }
@@ -404,12 +408,12 @@ private struct TreePaneView: View {
             TopIconButton(icon: "arrow.up", help: L("up"), enabled: pane.canGoUp) { pane.goUp() }
             Menu {
                 Section(L("sidebar_favourites")) {
-                    ForEach(Browser.shared.favourites) { p in
+                    ForEach(b.favourites) { p in
                         Button(p.name) { pane.setRoot(p.url) }
                     }
                 }
                 Section(L("sidebar_locations")) {
-                    ForEach(Browser.shared.volumes) { p in
+                    ForEach(b.volumes) { p in
                         Button(p.name) { pane.setRoot(p.url) }
                     }
                 }
@@ -424,7 +428,7 @@ private struct TreePaneView: View {
             PField(placeholder: L("address_placeholder"), text: $address) {
                 if !pane.goTo(address: address) {
                     NSSound.beep()
-                    UIState.shared.toast(L("error_path_not_found", address))
+                    b.ui.toast(L("error_path_not_found", address))
                     address = pane.root.path
                 }
                 focused = true
@@ -519,7 +523,7 @@ private struct TreePaneView: View {
             pane.clearSelection()
             return .handled
         case .deleteForward where !cmd:
-            Browser.shared.trash(urls: pane.selectedItems.map(\.url))
+            b.trash(urls: pane.selectedItems.map(\.url))
             return .handled
         default:
             return .ignored
@@ -535,6 +539,7 @@ private struct TreeRow: View {
     let depth: Int
     let selected: Bool
     let onClick: () -> Void
+    @Environment(Browser.self) private var b
     @ViewState private var hover = false
     @ViewState private var dropTarget = false
 
@@ -578,14 +583,14 @@ private struct TreeRow: View {
             pane.click(item)
         }
         .onDrag { NSItemProvider(object: item.url as NSURL) }
-        .if(item.isFolder) { $0.onDrop(of: [.fileURL], isTargeted: $dropTarget) { Browser.shared.drop($0, into: item.url) } }
+        .if(item.isFolder) { $0.onDrop(of: [.fileURL], isTargeted: $dropTarget) { b.drop($0, into: item.url) } }
         .help(item.path)
         .contextMenu { menu }
     }
 
     @ViewBuilder private var menu: some View {
         let targets = pane.selection.contains(item.path) ? pane.selectedItems : [item]
-        let d = DualTree.shared
+        let d = b.dual
         if item.isFolder {
             Button(pane.isExpanded(item) ? L("dual_collapse") : L("dual_expand")) { pane.toggle(item) }
             Button(L("dual_set_root")) { pane.setRoot(item.url) }
@@ -603,9 +608,9 @@ private struct TreeRow: View {
             d.send(from: pane, move: false)
         }
         Divider()
-        Button(L("menu_copy_path")) { Browser.shared.copyPaths(targets) }
-        Button(L("menu_reveal_in_finder")) { Browser.shared.revealInFinder(targets) }
+        Button(L("menu_copy_path")) { b.copyPaths(targets) }
+        Button(L("menu_reveal_in_finder")) { b.revealInFinder(targets) }
         Divider()
-        Button(L("menu_trash")) { Browser.shared.trash(targets) }
+        Button(L("menu_trash")) { b.trash(targets) }
     }
 }

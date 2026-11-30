@@ -19,12 +19,12 @@ final class FiletasticApplication: NSApplication, QLPreviewPanelDataSource, QLPr
     }
 
     func numberOfPreviewItems(in panel: QLPreviewPanel!) -> Int {
-        MainActor.assumeIsolated { Browser.shared.previewURLs.count }
+        MainActor.assumeIsolated { Browser.active?.previewURLs.count ?? 0 }
     }
 
     func previewPanel(_ panel: QLPreviewPanel!, previewItemAt index: Int) -> QLPreviewItem! {
         MainActor.assumeIsolated {
-            let urls = Browser.shared.previewURLs
+            let urls = Browser.active?.previewURLs ?? []
             return urls.indices.contains(index) ? urls[index] as NSURL : nil
         }
     }
@@ -33,7 +33,7 @@ final class FiletasticApplication: NSApplication, QLPreviewPanelDataSource, QLPr
     func previewPanel(_ panel: QLPreviewPanel!, handle event: NSEvent!) -> Bool {
         guard event.type == .keyDown else { return false }
         return MainActor.assumeIsolated {
-            let b = Browser.shared
+            guard let b = Browser.active else { return false }
             let grid = b.viewMode == .grid
             switch Int(event.keyCode) {
             case 126: b.moveSelection(grid ? -b.gridColumns : -1, extend: false)
@@ -57,8 +57,8 @@ struct FiletasticApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
 
     var body: some Scene {
-        Window(L("app_name"), id: "main") {
-            RootView()
+        WindowGroup(L("app_name"), id: "main") {
+            WindowRoot()
                 .frame(minWidth: 640, minHeight: 400)
         }
         .windowStyle(.hiddenTitleBar)
@@ -70,7 +70,8 @@ struct FiletasticApp: App {
 /// Dialoger og korte meldinger nederst i vinduet.
 @MainActor @Observable
 final class UIState {
-    static let shared = UIState()
+    /// Vinduet dialogene hører til (fokus går tilbake til fillisten når den siste lukkes).
+    @ObservationIgnored weak var browser: Browser?
 
     struct Dialog: Identifiable {
         let id = UUID()
@@ -86,7 +87,7 @@ final class UIState {
     func dismissDialog() {
         guard !dialogs.isEmpty else { return }
         dialogs.removeLast()
-        if dialogs.isEmpty { Browser.shared.requestListFocus() }
+        if dialogs.isEmpty { browser?.requestListFocus() }
     }
 
     func toast(_ message: String) {
@@ -103,20 +104,27 @@ final class UIState {
 @MainActor
 private var editingText: NSTextView? { NSApp.keyWindow?.firstResponder as? NSTextView }
 
-/// Kjører en menykommando på filutforskeren, men ikke mens en dialog er åpen. I visningen med to trær
+/// Kjører en menykommando på vinduet som har fokus, men ikke mens en dialog er åpen. I visningen med to trær
 /// virker bare kommandoene merket [dual] (de andre gjelder fillisten, som da er skjult).
 @MainActor
 private func run(dual: Bool = false, _ action: (Browser) -> Void) {
-    guard UIState.shared.dialogs.isEmpty else { return }
-    if Browser.shared.dualTree && !dual { return }
-    action(Browser.shared)
+    guard let b = Browser.active, b.ui.dialogs.isEmpty else { return }
+    if b.dualTree && !dual { return }
+    action(b)
 }
 
 /// Menylinjen: Arkiv, Rediger, Vis og Gå, med de samme hurtigtastene som i Finder.
 struct AppCommands: Commands {
+    @Environment(\.openWindow) private var openWindow
+
     var body: some Commands {
         CommandGroup(replacing: .newItem) {
-            Button(L("menu_new_folder")) { run { _ in presentNewFolder() } }
+            Button(L("menu_new_window")) {
+                Browser.pendingStart = Browser.active?.url
+                openWindow(id: "main")
+            }
+            .keyboardShortcut("n")
+            Button(L("menu_new_folder")) { run { $0.presentNewFolder() } }
                 .keyboardShortcut("n", modifiers: [.command, .shift])
             Button(L("menu_open")) {
                 if let t = editingText { t.moveToEndOfDocument(nil) } else { run { $0.openSelection() } }
@@ -127,9 +135,9 @@ struct AppCommands: Commands {
             Button(L("menu_quick_look")) { run { $0.toggleQuickLook() } }
                 .keyboardShortcut("y")
             Divider()
-            Button(L("menu_get_info")) { run { b in b.selectedItems.first.map { presentInfo($0) } } }
+            Button(L("menu_get_info")) { run { b in b.selectedItems.first.map { b.presentInfo($0) } } }
                 .keyboardShortcut("i")
-            Button(L("menu_rename")) { run { b in b.selectedItems.first.map { presentRename($0) } } }
+            Button(L("menu_rename")) { run { b in b.selectedItems.first.map { b.presentRename($0) } } }
             Button(L("menu_duplicate")) { run { $0.duplicate($0.selectedItems) } }
                 .keyboardShortcut("d")
             Divider()
@@ -140,7 +148,7 @@ struct AppCommands: Commands {
             if NSWorkspace.shared.urlForApplication(withBundleIdentifier: "org.tabby") != nil {
                 Button(L("menu_open_in_tabby")) { run { $0.openInTabby($0.url) } }
             }
-            if Browser.shared.claudeCLI != nil {
+            if Browser.claudeCLIPath != nil {
                 Button(L("menu_open_in_claude")) { run { $0.openInClaude($0.url) } }
             }
             Divider()
@@ -148,7 +156,7 @@ struct AppCommands: Commands {
                 if let t = editingText { t.deleteToBeginningOfLine(nil) } else { run { $0.trash($0.selectedItems) } }
             }
             .keyboardShortcut(.delete, modifiers: .command)
-            Button(L("menu_empty_trash")) { run { _ in presentEmptyTrash() } }
+            Button(L("menu_empty_trash")) { run { $0.presentEmptyTrash() } }
                 .keyboardShortcut(.delete, modifiers: [.command, .shift])
         }
         CommandGroup(after: .pasteboard) {
@@ -176,7 +184,7 @@ struct AppCommands: Commands {
             Divider()
             Button(L("menu_filter")) { run { $0.focusFilter() } }
                 .keyboardShortcut("f")
-            Button(L("menu_theme")) { run(dual: true) { _ in UIState.shared.present(ThemePickerDialog()) } }
+            Button(L("menu_theme")) { run(dual: true) { $0.ui.present(ThemePickerDialog()) } }
             Divider()
         }
         CommandMenu(L("menu_go")) {
@@ -198,19 +206,38 @@ struct AppCommands: Commands {
                 .keyboardShortcut("l")
             Button(L("menu_refresh")) {
                 run(dual: true) { b in
-                    if b.dualTree { DualTree.shared.left.reload(); DualTree.shared.right.reload() } else { b.reload() }
+                    if b.dualTree { b.dual.left.reload(); b.dual.right.reload() } else { b.reload() }
                 }
             }
                 .keyboardShortcut("r")
         }
         CommandGroup(replacing: .appInfo) {
-            Button(L("menu_about")) { UIState.shared.present(AboutDialog()) }
+            Button(L("menu_about")) { Browser.active?.ui.present(AboutDialog()) }
+        }
+    }
+}
+
+/// Ett vindu med sin egen filutforsker (mappe, historikk, utvalg og dialoger).
+struct WindowRoot: View {
+    @ViewState private var browser: Browser?
+
+    var body: some View {
+        if let browser {
+            RootView()
+                .environment(browser)
+        } else {
+            AppBackground()
+                .onAppear {
+                    browser = Browser(start: Browser.pendingStart)
+                    Browser.pendingStart = nil
+                }
         }
     }
 }
 
 struct RootView: View {
-    private var ui: UIState { UIState.shared }
+    @Environment(Browser.self) private var b
+    private var ui: UIState { b.ui }
 
     var body: some View {
         ZStack {
@@ -222,11 +249,10 @@ struct RootView: View {
         .preferredColorScheme(PT.c.light ? .light : .dark)
         .tint(PT.link)
         .navigationTitle(title)
-        .background(WindowConfigurator())
+        .background(WindowConfigurator(browser: b))
     }
 
     private var title: String {
-        let b = Browser.shared
         if b.dualTree { return L("dual_title") }
         return b.url.lastPathComponent.isEmpty ? "/" : b.url.lastPathComponent
     }
@@ -306,18 +332,36 @@ struct AppBackground: View {
     }
 }
 
-/// Gir vinduet fargen til temaet før innholdet er tegnet.
+/// Gir vinduet fargen til temaet før innholdet er tegnet, og følger med på hvilket vindu som har fokus.
 private struct WindowConfigurator: NSViewRepresentable {
+    let browser: Browser
+
+    final class Coordinator {
+        weak var browser: Browser?
+        var observer: NSObjectProtocol?
+        deinit { observer.map { NotificationCenter.default.removeObserver($0) } }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
     func makeNSView(context: Context) -> NSView {
         let v = NSView()
-        DispatchQueue.main.async {
-            guard let w = v.window else { return }
+        let coordinator = context.coordinator
+        coordinator.browser = browser
+        DispatchQueue.main.async { [weak coordinator] in
+            guard let w = v.window, let coordinator, let browser = coordinator.browser else { return }
+            if w.isKeyWindow || Browser.active == nil { Browser.active = browser }
+            coordinator.observer = NotificationCenter.default.addObserver(
+                forName: NSWindow.didBecomeKeyNotification, object: w, queue: .main
+            ) { [weak coordinator] _ in
+                MainActor.assumeIsolated { if let b = coordinator?.browser { Browser.active = b } }
+            }
             w.isMovableByWindowBackground = false
             w.titlebarAppearsTransparent = true
             w.backgroundColor = PT.c.bg.ns
             w.tabbingMode = .disallowed
             #if DEBUG
-            debugSnapshot(w)
+            debugSnapshot(w, browser)
             #endif
         }
         return v
@@ -327,20 +371,20 @@ private struct WindowConfigurator: NSViewRepresentable {
     /// Bare for utvikling: FILETASTIC_SNAPSHOT=fil.png lagrer et bilde av vinduet etter oppstart
     /// (FILETASTIC_GO=sti, FILETASTIC_THEME=tema, FILETASTIC_GRID=1 og FILETASTIC_DUAL=1 velger hva som vises;
     /// FILETASTIC_DUAL_LEFT og _RIGHT=«rot|utfoldede mapper|valgte», kommaseparert, styrer de to trærne).
-    private func debugSnapshot(_ w: NSWindow) {
+    private func debugSnapshot(_ w: NSWindow, _ b: Browser) {
         let env = ProcessInfo.processInfo.environment
         guard let out = env["FILETASTIC_SNAPSHOT"] else { return }
         if let t = env["FILETASTIC_THEME"] { ThemeManager.shared.theme = AppTheme.from(t) }
-        if let p = env["FILETASTIC_GO"] { Browser.shared.goTo(address: p) }
-        if env["FILETASTIC_GRID"] != nil { Browser.shared.viewMode = .grid }
-        if env["FILETASTIC_HIDDEN"] != nil { Browser.shared.showHidden = true }
-        if env["FILETASTIC_DUAL"] != nil { Browser.shared.dualTree = true }
-        if let s = env["FILETASTIC_DUAL_LEFT"] { DualTree.shared.left.debugShow(s) }
-        if let s = env["FILETASTIC_DUAL_RIGHT"] { DualTree.shared.right.debugShow(s) }
+        if let p = env["FILETASTIC_GO"] { b.goTo(address: p) }
+        if env["FILETASTIC_GRID"] != nil { b.viewMode = .grid }
+        if env["FILETASTIC_HIDDEN"] != nil { b.showHidden = true }
+        if env["FILETASTIC_DUAL"] != nil { b.dualTree = true }
+        if let s = env["FILETASTIC_DUAL_LEFT"] { b.dual.left.debugShow(s) }
+        if let s = env["FILETASTIC_DUAL_RIGHT"] { b.dual.right.debugShow(s) }
         DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) {
-            if env["FILETASTIC_SELECT"] != nil { Browser.shared.moveSelection(2, extend: false) }
-            if env["FILETASTIC_DIALOG"] == "theme" { UIState.shared.present(ThemePickerDialog()) }
-            if env["FILETASTIC_DIALOG"] == "info", let i = Browser.shared.visible.first { presentInfo(i) }
+            if env["FILETASTIC_SELECT"] != nil { b.moveSelection(2, extend: false) }
+            if env["FILETASTIC_DIALOG"] == "theme" { b.ui.present(ThemePickerDialog()) }
+            if env["FILETASTIC_DIALOG"] == "info", let i = b.visible.first { b.presentInfo(i) }
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
                 // FILETASTIC_SCALE=2 gir skarpe bilder også på en skjerm som ikke er Retina
                 let scale = CGFloat(Double(env["FILETASTIC_SCALE"] ?? "") ?? 0)

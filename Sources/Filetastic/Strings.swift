@@ -12,7 +12,7 @@ enum Lang {
 
 private let stringsNB: [String: String] = [
     "app_name": "Filetastic",
-    "about_text": "Filutforsker for macOS med adresselinje som i en nettleser og én knapp for å vise skjulte filer. Samme utseende og temaer som FediMactastic.",
+    "about_text": "En bedre filutforsker for macOS, designet av Gaute Holmin.",
     "about_version": "Versjon %@",
     "close": "Lukk",
     "cancel": "Avbryt",
@@ -85,6 +85,7 @@ private let stringsNB: [String: String] = [
     "open_privacy_settings": "Åpne Systeminnstillinger",
 
     "menu_about": "Om Filetastic",
+    "menu_new_window": "Nytt vindu",
     "menu_new_folder": "Ny mappe",
     "menu_open": "Åpne",
     "menu_open_with": "Åpne med …",
@@ -192,7 +193,7 @@ private let stringsNB: [String: String] = [
 
 private let stringsEN: [String: String] = [
     "app_name": "Filetastic",
-    "about_text": "A file explorer for macOS with a browser-style address bar and a single button to show hidden files. Same look and themes as FediMactastic.",
+    "about_text": "A better file explorer for macOS designed by Gaute Holmin.",
     "about_version": "Version %@",
     "close": "Close",
     "cancel": "Cancel",
@@ -265,6 +266,7 @@ private let stringsEN: [String: String] = [
     "open_privacy_settings": "Open System Settings",
 
     "menu_about": "About Filetastic",
+    "menu_new_window": "New Window",
     "menu_new_folder": "New Folder",
     "menu_open": "Open",
     "menu_open_with": "Open With…",

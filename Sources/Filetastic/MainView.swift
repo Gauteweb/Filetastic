@@ -3,7 +3,7 @@ import SwiftUI
 
 /// Hovedvinduet: toppfelt med adresselinje, sidepanel, fillisten og statuslinjen nederst.
 struct MainView: View {
-    private var b: Browser { Browser.shared }
+    @Environment(Browser.self) private var b
 
     var body: some View {
         VStack(spacing: 0) {
@@ -26,7 +26,7 @@ struct MainView: View {
 // MARK: - Toppfelt
 
 private struct TopBar: View {
-    private var b: Browser { Browser.shared }
+    @Environment(Browser.self) private var b
 
     var body: some View {
         VStack(spacing: 0) {
@@ -76,7 +76,7 @@ private struct TopBar: View {
                     b.showHidden.toggle()
                 }
                 TopIconButton(icon: "paintpalette.fill", help: L("theme_button")) {
-                    UIState.shared.present(ThemePickerDialog())
+                    b.ui.present(ThemePickerDialog())
                 }
             }
             .padding(.horizontal, 8)
@@ -90,7 +90,7 @@ private struct TopBar: View {
 /// Adresselinjen: hele stien til mappen, som i en nettleser. Skriv en sti og trykk ↩ for å gå dit,
 /// ⇥ fullfører mappenavn, esc angrer. Ikonet til venstre gir en meny med mappene over.
 private struct AddressBar: View {
-    private var b: Browser { Browser.shared }
+    @Environment(Browser.self) private var b
     @ViewState private var text = ""
     @ViewState private var editing = false
 
@@ -115,6 +115,7 @@ private struct AddressBar: View {
             AddressField(
                 text: $text,
                 focusTick: b.focusAddressTick,
+                showHidden: b.showHidden,
                 onCommit: commit,
                 onCancel: {
                     text = b.url.path
@@ -169,7 +170,7 @@ private struct AddressBar: View {
     private func commit(_ s: String) {
         if !b.goTo(address: s) {
             NSSound.beep()
-            UIState.shared.toast(L("error_path_not_found", s))
+            b.ui.toast(L("error_path_not_found", s))
         }
     }
 }
@@ -178,6 +179,7 @@ private struct AddressBar: View {
 private struct AddressField: NSViewRepresentable {
     @Binding var text: String
     var focusTick: Int
+    var showHidden: Bool
     var onCommit: (String) -> Void
     var onCancel: () -> Void
     var onEditing: (Bool) -> Void
@@ -265,7 +267,7 @@ private struct AddressField: NSViewRepresentable {
                 prefix = (expanded as NSString).lastPathComponent
             }
             let fm = FileManager.default
-            let showHidden = Browser.shared.showHidden || prefix.hasPrefix(".")
+            let showHidden = parent.showHidden || prefix.hasPrefix(".")
             let matches = ((try? fm.contentsOfDirectory(atPath: dir)) ?? [])
                 .filter { name in
                     var isDir: ObjCBool = false
@@ -294,11 +296,11 @@ private struct AddressField: NSViewRepresentable {
 
 /// Filteret: viser bare filene der navnet inneholder teksten (⌘F).
 private struct FilterField: View {
-    private var b: Browser { Browser.shared }
+    @Environment(Browser.self) private var b
     @FocusState private var focused: Bool
 
     var body: some View {
-        @Bindable var b = Browser.shared
+        @Bindable var b = b
         HStack(spacing: 6) {
             PField(placeholder: L("filter_placeholder"), text: $b.filter, icon: "line.3.horizontal.decrease", focused: $focused)
                 .overlay(alignment: .trailing) {
@@ -323,7 +325,7 @@ private struct FilterField: View {
 // MARK: - Sidepanel
 
 private struct Sidebar: View {
-    private var b: Browser { Browser.shared }
+    @Environment(Browser.self) private var b
 
     var body: some View {
         VStack(spacing: 0) {
@@ -359,7 +361,7 @@ private struct SidebarRow: View {
     let place: Place
     /// Papirkurven: slipp flytter til papirkurven, og menyen har bare det som gir mening der.
     var isTrash = false
-    private var b: Browser { Browser.shared }
+    @Environment(Browser.self) private var b
     @ViewState private var hover = false
     @ViewState private var dropTarget = false
 
@@ -397,7 +399,7 @@ private struct SidebarRow: View {
         .help(place.url.path)
         .contextMenu {
             if isTrash {
-                Button(L("menu_empty_trash")) { presentEmptyTrash() }
+                Button(L("menu_empty_trash")) { b.presentEmptyTrash() }
                 Divider()
                 Button(L("menu_reveal_in_finder")) { NSWorkspace.shared.open(place.url) }
             } else {
@@ -423,7 +425,7 @@ private struct SidebarRow: View {
 // MARK: - Statuslinje
 
 private struct StatusBar: View {
-    private var b: Browser { Browser.shared }
+    @Environment(Browser.self) private var b
 
     var body: some View {
         VStack(spacing: 0) {
