@@ -47,6 +47,11 @@ this.
 ## Features
 
 - An address bar you can type a path into (⌘L), back/forward/up, and a filter for the current folder.
+- Search by file name (⌘F): the filter field searches the current folder, the folder with its subfolders,
+  or the whole Mac. Searches in subfolders and on the whole Mac use Spotlight, so results show up almost at
+  once and stay up to date. Up to 2,000 results are shown, with a Location column; ⌘R or *Show in Enclosing
+  Folder* opens the folder a result is in. On network disks, or in folders Spotlight leaves out, Filetastic
+  looks through the folders itself.
 - List or icon view, sorting by name, date modified, size or kind, with folders first.
 - Several windows at once (⌘N opens a new window in the current folder), each with its own folder,
   history and selection.

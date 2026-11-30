@@ -8,16 +8,22 @@ struct ContentArea: View {
     @ViewState private var dropTarget = false
 
     var body: some View {
-        ZStack {
-            if let error = b.loadError {
-                ErrorView(error: error)
-            } else {
-                if b.viewMode == .list { FileListView() } else { FileGridView() }
-                if b.visible.isEmpty && !b.loading {
-                    Text(emptyText)
-                        .font(.system(size: PF.body))
-                        .foregroundStyle(PT.muted)
-                        .allowsHitTesting(false)
+        VStack(spacing: 0) {
+            if !b.filterText.isEmpty {
+                SearchScopeBar()
+                PDivider(color: PT.border.opacity(0.5))
+            }
+            ZStack {
+                if let error = b.loadError, !b.isSearching {
+                    ErrorView(error: error)
+                } else {
+                    if b.viewMode == .list { FileListView() } else { FileGridView() }
+                    if b.visible.isEmpty && !(b.isSearching ? b.searchRunning : b.loading) {
+                        Text(emptyText)
+                            .font(.system(size: PF.body))
+                            .foregroundStyle(PT.muted)
+                            .allowsHitTesting(false)
+                    }
                 }
             }
         }
@@ -39,6 +45,7 @@ struct ContentArea: View {
     }
 
     private var emptyText: String {
+        if b.isSearching { return L("empty_search", b.filterText) }
         if !b.filter.isEmpty { return L("empty_filter", b.filter) }
         let hidden = b.items.filter(\.isHidden).count
         if !b.showHidden && hidden > 0 { return Lp("empty_only_hidden", hidden) }
@@ -78,6 +85,10 @@ struct ContentArea: View {
         case .escape:
             if !b.filter.isEmpty { b.filter = "" } else { b.clearSelection() }
             return .handled
+        case "r" where cmd && b.isSearching:
+            // ⌘R: vis filen i mappen den ligger i, som i Finder
+            if let item = b.selectedItems.first { b.showInEnclosingFolder(item) }
+            return .handled
         case .deleteForward where !cmd && !p.modifiers.contains(.option) && !p.modifiers.contains(.control):
             // ⌦ flytter til papirkurven, ⇧⌦ sletter permanent (etter bekreftelse)
             let items = b.selectedItems
@@ -93,6 +104,59 @@ struct ContentArea: View {
             return .handled
         }
         return .ignored
+    }
+}
+
+/// Linjen over fillisten når det står noe i filteret: hvor søket leter, og hvor mange treff det har gitt.
+private struct SearchScopeBar: View {
+    @Environment(Browser.self) private var b
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Text(L("search_in"))
+                .foregroundStyle(PT.muted)
+                .padding(.trailing, 4)
+            scopeButton(.folder, L("search_scope_folder", FileManager.default.displayName(atPath: b.url.path)))
+            scopeButton(.subfolders, L("search_scope_subfolders"))
+            scopeButton(.computer, L("search_scope_computer"))
+            Spacer(minLength: 8)
+            if b.isSearching {
+                if b.searchRunning { Spinner(size: 12) }
+                Text(countText)
+                    .foregroundStyle(PT.muted)
+                    .lineLimit(1)
+            }
+        }
+        .font(.system(size: PF.small))
+        .padding(.horizontal, 10)
+        .frame(height: 30)
+        .background(PT.topBar.opacity(0.35))
+    }
+
+    private var countText: String {
+        let shown = b.visible.count
+        if b.searchTotal > shown { return L("search_count_capped", shown, b.searchTotal) }
+        if b.searchRunning && shown == 0 { return L("search_running") }
+        return Lp("search_count", shown)
+    }
+
+    private func scopeButton(_ scope: SearchScope, _ title: String) -> some View {
+        let active = b.searchScope == scope
+        return Button {
+            b.searchScope = scope
+        } label: {
+            Text(title)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .font(.system(size: PF.small, weight: active ? .semibold : .regular))
+                .foregroundStyle(active ? PT.navActive : PT.link)
+                .padding(.horizontal, 8)
+                .frame(height: 22)
+                .background(active ? PT.pressedBg : Color.clear)
+                .pBorder(active ? PT.pressedBorder : Color.clear)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 }
 
@@ -144,6 +208,7 @@ private enum Col {
     static let modified: CGFloat = 170
     static let size: CGFloat = 80
     static let kind: CGFloat = 150
+    static let location: CGFloat = 220
 }
 
 private struct FileListView: View {
@@ -180,6 +245,13 @@ private struct FileListView: View {
             headerCell(L("col_modified"), .modified).frame(width: Col.modified, alignment: .leading)
             headerCell(L("col_size"), .size).frame(width: Col.size, alignment: .trailing)
             headerCell(L("col_kind"), .kind).frame(width: Col.kind, alignment: .leading).padding(.leading, 14)
+            if b.isSearching {
+                Text(L("col_location"))
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(PT.muted)
+                    .frame(width: Col.location, alignment: .leading)
+                    .padding(.leading, 14)
+            }
         }
         .padding(.horizontal, 12)
         .frame(height: 28)
@@ -237,6 +309,14 @@ private struct FileRow: View {
                 .lineLimit(1)
                 .frame(width: Col.kind, alignment: .leading)
                 .padding(.leading, 14)
+            if b.isSearching {
+                Text(location)
+                    .lineLimit(1)
+                    .truncationMode(.head)
+                    .frame(width: Col.location, alignment: .leading)
+                    .padding(.leading, 14)
+                    .help(item.url.deletingLastPathComponent().path)
+            }
         }
         .font(.system(size: PF.list))
         .foregroundStyle(PT.muted)
@@ -252,6 +332,11 @@ private struct FileRow: View {
         .onDrag { b.dragProvider(item) }
         .if(item.isFolder) { $0.onDrop(of: [.fileURL], isTargeted: $dropTarget) { b.drop($0, into: item.url) } }
         .contextMenu { ItemMenu(item: item) }
+    }
+
+    /// Mappen filen ligger i, med ~ for hjemmemappen.
+    private var location: String {
+        (item.url.deletingLastPathComponent().path as NSString).abbreviatingWithTildeInPath
     }
 
     private var background: Color {
@@ -370,6 +455,9 @@ private struct ItemMenu: View {
         Button(L("menu_quick_look")) {
             if !b.selection.contains(item.path) { b.selectOnly(item.path) }
             b.toggleQuickLook()
+        }
+        if b.isSearching {
+            Button(L("menu_show_in_folder") + " (⌘R)") { b.showInEnclosingFolder(item) }
         }
         Divider()
         Button(L("menu_get_info")) { b.presentInfo(item) }

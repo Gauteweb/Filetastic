@@ -72,7 +72,18 @@ final class Browser {
     /// Sist valgte element (der piltastene fortsetter fra).
     private var cursor: String?
 
-    var filter = "" { didSet { if filter != oldValue { recompute() } } }
+    var filter = "" { didSet { if filter != oldValue { recompute(); scheduleSearch() } } }
+    /// Hvor filterfeltet leter: bare denne mappen, med undermapper eller på hele Macen (Spotlight).
+    var searchScope: SearchScope = .folder { didSet { if searchScope != oldValue { recompute(); scheduleSearch() } } }
+    /// Treffene fra Spotlight-søket. nil før de første treffene har kommet.
+    private(set) var searchResults: [FileItem]?
+    /// Antall treff i alt (kan være flere enn de som vises).
+    private(set) var searchTotal = 0
+    private(set) var searchRunning = false
+    /// Teksten i filteret, uten mellomrom før og etter.
+    var filterText: String { filter.trimmingCharacters(in: .whitespaces) }
+    /// Fillisten viser søketreff (fra undermapper eller hele Macen) i stedet for innholdet i mappen.
+    var isSearching: Bool { searchScope != .folder && !filterText.isEmpty }
 
     var sortKey: SortKey { didSet { save(sortKey.rawValue, "sort_key"); recompute() } }
     var ascending: Bool { didSet { save(ascending, "sort_ascending"); recompute() } }
@@ -81,6 +92,7 @@ final class Browser {
         didSet {
             save(showHidden, "show_hidden")
             recompute()
+            if isSearching { scheduleSearch() }
             if !showHidden { selection = selection.filter { p in visible.contains { $0.path == p } } }
         }
     }
@@ -105,6 +117,8 @@ final class Browser {
     var gridColumns = 1
 
     @ObservationIgnored private var watcher: DirWatcher?
+    @ObservationIgnored private lazy var search = FileSearch { [weak self] u in self?.searchUpdated(u) }
+    @ObservationIgnored private var searchWork: DispatchWorkItem?
     @ObservationIgnored private var loadTask: Task<Void, Never>?
     @ObservationIgnored private var reloadWork: DispatchWorkItem?
     @ObservationIgnored private var typeBuffer = ""
@@ -290,10 +304,15 @@ final class Browser {
     }
 
     private func recompute() {
-        var list = items
-        if !showHidden { list = list.filter { !$0.isHidden } }
-        let f = filter.trimmingCharacters(in: .whitespaces)
-        if !f.isEmpty { list = list.filter { $0.name.localizedCaseInsensitiveContains(f) } }
+        var list: [FileItem]
+        if isSearching {
+            list = searchResults ?? []
+        } else {
+            list = items
+            if !showHidden { list = list.filter { !$0.isHidden } }
+            let f = filterText
+            if !f.isEmpty { list = list.filter { $0.name.localizedCaseInsensitiveContains(f) } }
+        }
         let key = sortKey, asc = ascending, ff = foldersFirst
         list.sort { a, b in
             if ff && a.isFolder != b.isFolder { return a.isFolder }
@@ -310,6 +329,48 @@ final class Browser {
         visible = list
         // Utvalget kan bli synlig først etter at mappen er lest, og filer kan endre seg
         updateSelectionSize(onlyIfChanged: true)
+    }
+
+    // MARK: Søk
+
+    /// Starter søket litt etter siste tastetrykk, så det ikke startes på nytt for hver bokstav.
+    private func scheduleSearch() {
+        searchWork?.cancel()
+        guard isSearching else {
+            search.stop()
+            searchRunning = false
+            if searchResults != nil { searchResults = nil; searchTotal = 0 }
+            return
+        }
+        searchRunning = true
+        let w = DispatchWorkItem { [weak self] in MainActor.assumeIsolated { self?.startSearch() } }
+        searchWork = w
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: w)
+    }
+
+    private func startSearch() {
+        guard isSearching else { return }
+        search.start(filterText, scope: searchScope, root: url, showHidden: showHidden)
+    }
+
+    private func searchUpdated(_ u: FileSearch.Update) {
+        guard isSearching else { return }
+        searchTotal = u.total
+        searchRunning = !u.finished
+        guard let items = u.items else { return }
+        searchResults = items
+        recompute()
+        let paths = Set(visible.map(\.path))
+        let kept = selection.filter(paths.contains)
+        if kept != selection { selection = kept }
+    }
+
+    /// Avslutter søket og går til mappen filen ligger i, med filen valgt.
+    func showInEnclosingFolder(_ item: FileItem) {
+        let parent = item.url.deletingLastPathComponent()
+        filter = ""
+        if parent.standardizedFileURL.path == url.path { selectOnly(item.path) } else { go(parent, select: item.path) }
+        requestListFocus()
     }
 
     func setSort(_ key: SortKey) {

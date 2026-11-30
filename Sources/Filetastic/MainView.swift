@@ -461,6 +461,7 @@ private struct StatusBar: View {
         }
         let hiddenCount = b.showHidden ? 0 : b.items.filter(\.isHidden).count
         if hiddenCount > 0 && b.filter.isEmpty { parts.append(Lp("status_hidden", hiddenCount)) }
+        if b.isSearching { return parts.joined(separator: "  ·  ") }
         if let free = b.freeSpace { parts.append(L("status_free", formatBytes(free))) }
         return parts.joined(separator: "  ·  ")
     }

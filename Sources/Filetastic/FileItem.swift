@@ -48,6 +48,21 @@ struct FileItem: Identifiable, Hashable, Sendable {
         kind = v?.localizedTypeDescription ?? ""
     }
 
+    init(path: String, name: String, isFolder: Bool, isPackage: Bool, isHidden: Bool, isSymlink: Bool,
+         size: Int64?, modified: Date?, created: Date?, kind: String) {
+        url = URL(fileURLWithPath: path, isDirectory: isFolder)
+        self.path = path
+        self.name = name
+        self.isFolder = isFolder
+        self.isPackage = isPackage
+        self.isHidden = isHidden
+        self.isSymlink = isSymlink
+        self.size = size
+        self.modified = modified
+        self.created = created
+        self.kind = kind
+    }
+
     /// Innholdet i en mappe (også skjulte filer; de filtreres bort i visningen).
     /// En lenke til en mappe (som ~/OneDrive → ~/Library/CloudStorage/…) leses via målet, siden
     /// contentsOfDirectory ikke følger en lenke som er siste ledd i stien. Filene beholder stien gjennom lenken.
