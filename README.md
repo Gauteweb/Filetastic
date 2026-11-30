@@ -8,6 +8,11 @@ otherwise.
 
 ![Filetastic with favourites and locations on the left and the file list on the right](docs/Filetastic.jpg)
 
+With two trees side by side (⌘3), you move or copy files by dragging them across or with the buttons
+in the middle:
+
+![Filetastic with two folder trees side by side and Move and Copy buttons between them](docs/Filetastic-two-trees.jpg)
+
 ## Install with Homebrew
 
 ```bash

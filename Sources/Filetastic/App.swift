@@ -325,7 +325,8 @@ private struct WindowConfigurator: NSViewRepresentable {
 
     #if DEBUG
     /// Bare for utvikling: FILETASTIC_SNAPSHOT=fil.png lagrer et bilde av vinduet etter oppstart
-    /// (FILETASTIC_GO=sti, FILETASTIC_THEME=tema, FILETASTIC_GRID=1 og FILETASTIC_DUAL=1 velger hva som vises).
+    /// (FILETASTIC_GO=sti, FILETASTIC_THEME=tema, FILETASTIC_GRID=1 og FILETASTIC_DUAL=1 velger hva som vises;
+    /// FILETASTIC_DUAL_LEFT og _RIGHT=«rot|utfoldede mapper|valgte», kommaseparert, styrer de to trærne).
     private func debugSnapshot(_ w: NSWindow) {
         let env = ProcessInfo.processInfo.environment
         guard let out = env["FILETASTIC_SNAPSHOT"] else { return }
@@ -334,13 +335,23 @@ private struct WindowConfigurator: NSViewRepresentable {
         if env["FILETASTIC_GRID"] != nil { Browser.shared.viewMode = .grid }
         if env["FILETASTIC_HIDDEN"] != nil { Browser.shared.showHidden = true }
         if env["FILETASTIC_DUAL"] != nil { Browser.shared.dualTree = true }
+        if let s = env["FILETASTIC_DUAL_LEFT"] { DualTree.shared.left.debugShow(s) }
+        if let s = env["FILETASTIC_DUAL_RIGHT"] { DualTree.shared.right.debugShow(s) }
         DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) {
             if env["FILETASTIC_SELECT"] != nil { Browser.shared.moveSelection(2, extend: false) }
             if env["FILETASTIC_DIALOG"] == "theme" { UIState.shared.present(ThemePickerDialog()) }
             if env["FILETASTIC_DIALOG"] == "info", let i = Browser.shared.visible.first { presentInfo(i) }
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                // FILETASTIC_SCALE=2 gir skarpe bilder også på en skjerm som ikke er Retina
+                let scale = CGFloat(Double(env["FILETASTIC_SCALE"] ?? "") ?? 0)
                 guard let view = w.contentView?.superview ?? w.contentView,
-                      let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
+                      let rep = scale > 0
+                        ? NSBitmapImageRep(
+                            bitmapDataPlanes: nil, pixelsWide: Int(view.bounds.width * scale), pixelsHigh: Int(view.bounds.height * scale),
+                            bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                            colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)
+                        : view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
+                rep.size = view.bounds.size
                 view.cacheDisplay(in: view.bounds, to: rep)
                 try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: out))
                 print("NSApp:", type(of: NSApp!))

@@ -136,10 +136,20 @@ final class TreePane {
                 children[path] = []
                 errors[path] = LoadError(e)
             }
-            let paths = Set(itemRows.map(\.path))
-            let kept = selection.filter(paths.contains)
-            if kept != selection { selection = kept }
+            pruneSelection()
         }
+    }
+
+    /// Tar bort valgte filer som ikke finnes lenger eller ligger i en mappe som er foldet inn.
+    /// Filer i mapper som ennå ikke er lest inn, beholdes (de vises straks mappen er lest).
+    private func pruneSelection() {
+        let kept = selection.filter { p in
+            let parent = URL(fileURLWithPath: p).deletingLastPathComponent().standardizedFileURL.path
+            guard parent == root.path || expanded.contains(parent) else { return false }
+            guard let list = children[parent] else { return true }
+            return list.contains { $0.path == p }
+        }
+        if kept != selection { selection = kept }
     }
 
     /// En mappe er endret på disken. Mange endringer på rad gir én ny innlesing.
@@ -286,6 +296,24 @@ final class TreePane {
             selectOnly(path)
         }
     }
+
+    #if DEBUG
+    /// Bare for skjermbilder: «rot|mappe,mappe|valgt,valgt» (se FILETASTIC_DUAL_LEFT og _RIGHT i App.swift).
+    func debugShow(_ spec: String) {
+        let parts = spec.components(separatedBy: "|")
+        func list(_ i: Int) -> [String] {
+            parts.count > i ? parts[i].split(separator: ",").map { URL(fileURLWithPath: String($0)).standardizedFileURL.path } : []
+        }
+        if let r = parts.first, !r.isEmpty { setRoot(URL(fileURLWithPath: r)) }
+        for p in list(1) { expand(p) }
+        let sel = list(2)
+        if !sel.isEmpty {
+            selection = Set(sel)
+            anchor = sel.first
+            cursor = sel.last
+        }
+    }
+    #endif
 
     /// → folder ut mappen, ← folder den inn eller går til mappen over.
     func expandOrCollapse(open: Bool) {
