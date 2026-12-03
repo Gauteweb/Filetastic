@@ -182,6 +182,8 @@ final class Browser {
             let list = Place.claudeProjects()
             await MainActor.run { [weak self] in
                 if self?.claudeProjects != list { self?.claudeProjects = list }
+                let paths = Set(list.map(\.id))
+                if ClaudeFolders.shared.paths != paths { ClaudeFolders.shared.paths = paths }
             }
         }
     }
@@ -571,6 +573,15 @@ final class Browser {
     func openInTerminal(_ folder: URL) {
         guard let terminal = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.Terminal") else { return }
         NSWorkspace.shared.open([folder], withApplicationAt: terminal, configuration: NSWorkspace.OpenConfiguration())
+    }
+
+    /// Visual Studio Code, om den er installert.
+    var vscodeApp: URL? { NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.microsoft.VSCode") }
+
+    /// Åpner [folder] som et prosjekt i Visual Studio Code.
+    func openInVSCode(_ folder: URL) {
+        guard let vscode = vscodeApp else { return }
+        NSWorkspace.shared.open([folder], withApplicationAt: vscode, configuration: NSWorkspace.OpenConfiguration())
     }
 
     /// Tabby-appen, om den er installert.

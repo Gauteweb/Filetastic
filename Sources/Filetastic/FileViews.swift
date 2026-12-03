@@ -12,6 +12,10 @@ struct ContentArea: View {
             if !b.filterText.isEmpty {
                 SearchScopeBar()
                 PDivider(color: PT.border.opacity(0.5))
+            } else if b.claudeCLI != nil || b.vscodeApp != nil,
+                      ClaudeFolders.shared.paths.contains(b.url.standardizedFileURL.path) {
+                ProjectBar()
+                PDivider(color: PT.border.opacity(0.5))
             }
             ZStack {
                 if let error = b.loadError, !b.isSearching {
@@ -157,6 +161,63 @@ private struct SearchScopeBar: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+    }
+}
+
+/// Linjen over fillisten i en Claude Code-prosjektmappe (ikke undermappene): knapper som åpner mappen
+/// i Claude Code og Visual Studio Code. Hver knapp vises bare når programmet er installert.
+private struct ProjectBar: View {
+    @Environment(Browser.self) private var b
+
+    /// Lyseblå, med mørk tekst så den er lett å lese.
+    private static let vscodeBlue = Color(.sRGB, red: 0x8C / 255, green: 0xCB / 255, blue: 0xF7 / 255)
+    private static let vscodeText = Color(.sRGB, red: 0x0B / 255, green: 0x25 / 255, blue: 0x40 / 255)
+
+    var body: some View {
+        HStack(spacing: 8) {
+            if b.claudeCLI != nil {
+                ProjectButton(text: L("menu_open_in_claude"), icon: "sparkle",
+                              background: Color(nsColor: ClaudeFolders.color), foreground: .white) {
+                    b.openInClaude(b.url)
+                }
+            }
+            if b.vscodeApp != nil {
+                ProjectButton(text: L("menu_open_in_vscode"), icon: "chevron.left.forwardslash.chevron.right",
+                              background: Self.vscodeBlue, foreground: Self.vscodeText) {
+                    b.openInVSCode(b.url)
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 8)
+        .frame(height: 34)
+        .background(PT.topBar.opacity(0.35))
+    }
+}
+
+private struct ProjectButton: View {
+    let text: String
+    let icon: String
+    let background: Color
+    let foreground: Color
+    let action: () -> Void
+    @ViewState private var hover = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                Image(systemName: icon).font(.system(size: 12, weight: .semibold))
+                Text(text).font(.system(size: PF.small, weight: .semibold)).lineLimit(1)
+            }
+            .foregroundStyle(foreground)
+            .padding(.horizontal, 10)
+            .frame(height: 24)
+            .background(background.opacity(hover ? 0.85 : 1))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hover = $0 }
+        .help(text)
     }
 }
 
@@ -426,7 +487,9 @@ struct FileIcon: View {
     @ViewState private var thumb: NSImage?
 
     var body: some View {
-        Image(nsImage: thumb ?? IconCache.icon(item.path))
+        // Leser listen så ikonet tegnes på nytt når en mappe blir (eller slutter å være) et Claude Code-prosjekt
+        let _ = item.isFolder && ClaudeFolders.shared.paths.isEmpty
+        Image(nsImage: thumb ?? IconCache.icon(item.path, folder: item.isFolder))
             .resizable()
             .interpolation(.high)
             .aspectRatio(contentMode: .fit)

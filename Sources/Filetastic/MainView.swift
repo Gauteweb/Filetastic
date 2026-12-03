@@ -162,7 +162,7 @@ private struct AddressBar: View {
     }
 
     private func smallIcon(_ path: String) -> NSImage {
-        let img = IconCache.icon(path).copy() as! NSImage
+        let img = IconCache.icon(path, folder: true).copy() as! NSImage
         img.size = NSSize(width: 18, height: 18)
         return img
     }

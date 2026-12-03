@@ -254,11 +254,65 @@ enum IconCache {
         return c
     }()
 
-    static func icon(_ path: String) -> NSImage {
+    private static let tinted: NSCache<NSString, NSImage> = {
+        let c = NSCache<NSString, NSImage>()
+        c.countLimit = 200
+        return c
+    }()
+
+    /// Ikonet til filen. Mapper i Claude Code-prosjekter (prosjektmappen og alle mappene under den,
+    /// se [ClaudeFolders]) blir oransje når [folder] er sann.
+    static func icon(_ path: String, folder: Bool = false) -> NSImage {
+        if folder && ClaudeFolders.shared.contains(path) {
+            if let i = tinted.object(forKey: path as NSString) { return i }
+            let i = tint(plainIcon(path), ClaudeFolders.color)
+            tinted.setObject(i, forKey: path as NSString)
+            return i
+        }
+        return plainIcon(path)
+    }
+
+    private static func plainIcon(_ path: String) -> NSImage {
         if let i = cache.object(forKey: path as NSString) { return i }
         let i = NSWorkspace.shared.icon(forFile: path)
         cache.setObject(i, forKey: path as NSString)
         return i
+    }
+
+    /// Farger ikonet med [color], men beholder lyset og skyggene i det (blandingsmodusen «farge»).
+    /// Tegnes på nytt for hver størrelse, så det blir skarpt både i listen og som stort symbol.
+    private static func tint(_ base: NSImage, _ color: NSColor) -> NSImage {
+        NSImage(size: base.size, flipped: false) { rect in
+            base.draw(in: rect)
+            // Fargen legges over hele flaten, og så klippes resultatet til ikonets form.
+            color.setFill()
+            rect.fill(using: .color)
+            color.withAlphaComponent(0.35).setFill()
+            rect.fill(using: .multiply)
+            base.draw(in: rect, from: .zero, operation: .destinationIn, fraction: 1)
+            return true
+        }
+    }
+}
+
+/// Mappene som er Claude Code-prosjekter, så de og mappene under dem kan vises med oransje mappeikon.
+/// Oppdateres av [Browser.reloadClaudeProjects]; visninger som leser [paths] tegnes på nytt når listen endres.
+@MainActor @Observable
+final class ClaudeFolders {
+    static let shared = ClaudeFolders()
+    /// Omtrent fargen i Claude-logoen.
+    static let color = NSColor(srgbRed: 0xD9 / 255, green: 0x77 / 255, blue: 0x57 / 255, alpha: 1)
+    var paths: Set<String> = []
+
+    /// Om [path] er et prosjekt eller ligger inni et.
+    func contains(_ path: String) -> Bool {
+        if paths.isEmpty { return false }
+        var p = path
+        while !p.isEmpty, p != "/" {
+            if paths.contains(p) { return true }
+            p = (p as NSString).deletingLastPathComponent
+        }
+        return false
     }
 }
 

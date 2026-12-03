@@ -6,7 +6,7 @@ colour themes (green by default) with sharp corners and thin borders, and an opt
 background image. The interface is in Norwegian (Bokmål) when macOS uses Norwegian, and in English
 otherwise.
 
-![Filetastic with favourites and locations on the left and the file list on the right](docs/Filetastic.jpg)
+![Filetastic in a Claude Code project: favourites and locations on the left, orange project folders and the Open in Claude Code and Open in Visual Studio Code buttons above the file list](docs/Filetastic.jpg)
 
 With two trees side by side (⌘3), you move or copy files by dragging them across or with the buttons
 in the middle:
@@ -70,6 +70,10 @@ this.
 - When Claude Code is installed, two tabs sit at the top of the sidebar: *Navigation* (favourites and
   disks) and *Claude Code*, which lists the folders Claude Code has been used in (read from
   `~/.claude.json`), most recently used first.
+- Folders in Claude Code projects have orange folder icons, like the Claude logo: the project folder
+  and every folder below it.
+- In a project folder, buttons above the file list open the folder in Claude Code or in Visual Studio
+  Code. Each button only shows when the app is installed.
 - Open a folder in Terminal, in [Tabby](https://tabby.sh) or in Claude Code (when installed).
   Claude Code starts in Tabby if Tabby is installed, otherwise in Terminal.
 - A theme dialog with five themes, text size for the file list and an option to show the background
