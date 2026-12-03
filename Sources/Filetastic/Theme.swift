@@ -38,7 +38,7 @@ enum AppTheme: String, CaseIterable, Identifiable {
 
     var id: String { rawValue }
 
-    static func from(_ id: String?) -> AppTheme { AppTheme(rawValue: id ?? "") ?? .blue }
+    static func from(_ id: String?) -> AppTheme { AppTheme(rawValue: id ?? "") ?? .green }
 
     var label: String {
         switch self {

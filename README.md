@@ -2,7 +2,7 @@
 
 A file explorer for macOS with a browser-style address bar and a single button for showing hidden
 files. Same look and themes as [FediMactastic](https://github.com/Gauteweb/FediMactastic): five
-colour themes (blue by default) with sharp corners and thin borders, and an optional veiled
+colour themes (green by default) with sharp corners and thin borders, and an optional veiled
 background image. The interface is in Norwegian (Bokmål) when macOS uses Norwegian, and in English
 otherwise.
 
@@ -67,6 +67,9 @@ this.
 - ⌘⌫ or Delete (⌦) moves items to the Trash. ⇧⌦ deletes them permanently after you confirm.
 - The status bar shows the number of items, free space and the total size of the selection
   (folders are counted with all their contents).
+- When Claude Code is installed, two tabs sit at the top of the sidebar: *Navigation* (favourites and
+  disks) and *Claude Code*, which lists the folders Claude Code has been used in (read from
+  `~/.claude.json`), most recently used first.
 - Open a folder in Terminal, in [Tabby](https://tabby.sh) or in Claude Code (when installed).
   Claude Code starts in Tabby if Tabby is installed, otherwise in Terminal.
 - A theme dialog with five themes, text size for the file list and an option to show the background

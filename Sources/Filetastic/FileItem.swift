@@ -119,6 +119,44 @@ struct Place: Identifiable, Hashable {
         return Place(url: url, name: L("place_trash"), icon: "trash")
     }
 
+    /// Mappene Claude Code har vært brukt i, sist brukte først. Claude Code fører listen i `~/.claude.json`
+    /// («projects»), og øktene ligger i `~/.claude/projects/<sti med - for tegn som ikke er bokstaver/tall>`;
+    /// endringstiden på den mappen sier når prosjektet sist ble brukt. Hjemmemappen og mapper som ikke finnes, tas ikke med.
+    /// Leser filer, så kall den utenfor hovedtråden.
+    nonisolated static func claudeProjects() -> [Place] {
+        let fm = FileManager.default
+        let home = fm.homeDirectoryForCurrentUser
+        let config = home.appendingPathComponent(".claude.json")
+        guard let data = try? Data(contentsOf: config),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let projects = json["projects"] as? [String: Any]
+        else { return [] }
+        let sessions = home.appendingPathComponent(".claude/projects")
+        let homePath = home.standardizedFileURL.path
+        var found: [(url: URL, used: Date)] = []
+        for path in projects.keys {
+            let url = URL(fileURLWithPath: path).standardizedFileURL
+            var isDir: ObjCBool = false
+            guard url.path != homePath, url.path != "/",
+                  fm.fileExists(atPath: url.path, isDirectory: &isDir), isDir.boolValue
+            else { continue }
+            let key = String(url.path.map { $0.isASCII && ($0.isLetter || $0.isNumber) ? $0 : "-" })
+            let used = (try? fm.attributesOfItem(atPath: sessions.appendingPathComponent(key).path)[.modificationDate] as? Date)
+                ?? .distantPast
+            found.append((url, used))
+        }
+        found.sort { $0.used != $1.used ? $0.used > $1.used : $0.url.path < $1.url.path }
+        // Mapper med samme navn får navnet på mappen over i parentes.
+        let names = found.map { fm.displayName(atPath: $0.url.path) }
+        return found.enumerated().map { i, p in
+            var name = names[i]
+            if names.filter({ $0 == name }).count > 1 {
+                name += " (\(fm.displayName(atPath: p.url.deletingLastPathComponent().path)))"
+            }
+            return Place(url: p.url, name: name, icon: "sparkle")
+        }
+    }
+
     /// Diskene som er koblet til (oppstartsdisken først).
     static func volumes() -> [Place] {
         let keys: [URLResourceKey] = [.volumeLocalizedNameKey, .volumeIsEjectableKey, .volumeIsRemovableKey, .volumeIsBrowsableKey, .volumeIsLocalKey]

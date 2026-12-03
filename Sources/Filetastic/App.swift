@@ -369,7 +369,7 @@ private struct WindowConfigurator: NSViewRepresentable {
 
     #if DEBUG
     /// Bare for utvikling: FILETASTIC_SNAPSHOT=fil.png lagrer et bilde av vinduet etter oppstart
-    /// (FILETASTIC_GO=sti, FILETASTIC_THEME=tema, FILETASTIC_GRID=1 og FILETASTIC_DUAL=1 velger hva som vises;
+    /// (FILETASTIC_GO=sti, FILETASTIC_THEME=tema, FILETASTIC_GRID=1, FILETASTIC_DUAL=1 og FILETASTIC_SIDEBAR=claude|nav velger hva som vises;
     /// FILETASTIC_DUAL_LEFT og _RIGHT=«rot|utfoldede mapper|valgte», kommaseparert, styrer de to trærne).
     private func debugSnapshot(_ w: NSWindow, _ b: Browser) {
         let env = ProcessInfo.processInfo.environment
@@ -379,6 +379,7 @@ private struct WindowConfigurator: NSViewRepresentable {
         if env["FILETASTIC_GRID"] != nil { b.viewMode = .grid }
         if env["FILETASTIC_HIDDEN"] != nil { b.showHidden = true }
         if env["FILETASTIC_DUAL"] != nil { b.dualTree = true }
+        if let v = env["FILETASTIC_SIDEBAR"] { b.sidebarShowsClaude = v == "claude" }
         if let s = env["FILETASTIC_DUAL_LEFT"] { b.dual.left.debugShow(s) }
         if let s = env["FILETASTIC_DUAL_RIGHT"] { b.dual.right.debugShow(s) }
         DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) {

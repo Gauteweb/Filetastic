@@ -412,6 +412,13 @@ private struct TreePaneView: View {
                         Button(p.name) { pane.setRoot(p.url) }
                     }
                 }
+                if b.claudeCLI != nil && !b.claudeProjects.isEmpty {
+                    Section(L("sidebar_claude")) {
+                        ForEach(b.claudeProjects) { p in
+                            Button(p.name) { pane.setRoot(p.url) }
+                        }
+                    }
+                }
                 Section(L("sidebar_locations")) {
                     ForEach(b.volumes) { p in
                         Button(p.name) { pane.setRoot(p.url) }

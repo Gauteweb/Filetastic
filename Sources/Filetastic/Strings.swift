@@ -46,6 +46,10 @@ private let stringsNB: [String: String] = [
 
     "sidebar_favourites": "Favoritter",
     "sidebar_locations": "Steder",
+    "sidebar_claude": "Claude Code",
+    "sidebar_tab_navigation": "Navigasjon",
+    "sidebar_claude_projects": "Prosjekter",
+    "sidebar_claude_empty": "Ingen prosjekter ennå. Mapper du bruker Claude Code i, dukker opp her.",
     "place_desktop": "Skrivebord",
     "place_documents": "Dokumenter",
     "place_downloads": "Nedlastinger",
@@ -238,6 +242,10 @@ private let stringsEN: [String: String] = [
 
     "sidebar_favourites": "Favourites",
     "sidebar_locations": "Locations",
+    "sidebar_claude": "Claude Code",
+    "sidebar_tab_navigation": "Navigation",
+    "sidebar_claude_projects": "Projects",
+    "sidebar_claude_empty": "No projects yet. Folders you use Claude Code in show up here.",
     "place_desktop": "Desktop",
     "place_documents": "Documents",
     "place_downloads": "Downloads",

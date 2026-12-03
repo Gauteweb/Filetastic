@@ -54,6 +54,10 @@ final class Browser {
     private(set) var forwardStack: [URL] = []
     private(set) var freeSpace: Int64?
     private(set) var volumes: [Place] = Place.volumes()
+    /// Mappene Claude Code har vært brukt i (se [Place.claudeProjects]). Lastes på nytt når appen blir aktiv.
+    private(set) var claudeProjects: [Place] = []
+    /// Om sidepanelet viser Claude Code-prosjektene i stedet for favoritter og steder (bare når Claude Code er installert).
+    var sidebarShowsClaude: Bool { didSet { save(sidebarShowsClaude, "sidebar_shows_claude") } }
 
     var selection: Set<String> = [] {
         didSet {
@@ -138,6 +142,7 @@ final class Browser {
         showHidden = d.bool(forKey: "show_hidden")
         viewMode = ViewMode(rawValue: d.string(forKey: "view_mode") ?? "") ?? .list
         showSidebar = d.object(forKey: "show_sidebar") as? Bool ?? true
+        sidebarShowsClaude = d.bool(forKey: "sidebar_shows_claude")
 
         var first = FileManager.default.homeDirectoryForCurrentUser
         var isDir: ObjCBool = false
@@ -156,11 +161,29 @@ final class Browser {
                 MainActor.assumeIsolated { self?.volumes = Place.volumes() }
             })
         }
+        volumeObservers.append(NotificationCenter.default.addObserver(
+            forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.reloadClaudeProjects() }
+        })
+        reloadClaudeProjects()
     }
 
     deinit {
-        let nc = NSWorkspace.shared.notificationCenter
-        for o in volumeObservers { nc.removeObserver(o) }
+        for o in volumeObservers {
+            NSWorkspace.shared.notificationCenter.removeObserver(o)
+            NotificationCenter.default.removeObserver(o)
+        }
+    }
+
+    /// Leser listen over Claude Code-prosjekter på nytt i bakgrunnen.
+    func reloadClaudeProjects() {
+        Task.detached(priority: .utility) {
+            let list = Place.claudeProjects()
+            await MainActor.run { [weak self] in
+                if self?.claudeProjects != list { self?.claudeProjects = list }
+            }
+        }
     }
 
     private func save(_ value: Any, _ key: String) { UserDefaults.standard.set(value, forKey: key) }

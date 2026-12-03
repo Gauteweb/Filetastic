@@ -329,12 +329,30 @@ private struct Sidebar: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            if b.claudeCLI != nil {
+                HStack(spacing: 6) {
+                    tab(L("sidebar_tab_navigation"), active: !b.sidebarShowsClaude) { b.sidebarShowsClaude = false }
+                    tab(L("sidebar_claude"), active: b.sidebarShowsClaude) { b.sidebarShowsClaude = true }
+                }
+                .padding([.horizontal, .top], 8)
+            }
             ScrollView {
                 VStack(alignment: .leading, spacing: 2) {
-                    header(L("sidebar_favourites"))
-                    ForEach(b.favourites) { SidebarRow(place: $0) }
-                    header(L("sidebar_locations")).padding(.top, 10)
-                    ForEach(b.volumes) { SidebarRow(place: $0) }
+                    if showsClaude {
+                        header(L("sidebar_claude_projects"))
+                        if b.claudeProjects.isEmpty {
+                            Text(L("sidebar_claude_empty"))
+                                .font(.system(size: 12))
+                                .foregroundStyle(PT.muted)
+                                .padding(.horizontal, 8)
+                        }
+                        ForEach(b.claudeProjects) { SidebarRow(place: $0) }
+                    } else {
+                        header(L("sidebar_favourites"))
+                        ForEach(b.favourites) { SidebarRow(place: $0) }
+                        header(L("sidebar_locations")).padding(.top, 10)
+                        ForEach(b.volumes) { SidebarRow(place: $0) }
+                    }
                 }
                 .padding(8)
             }
@@ -346,6 +364,26 @@ private struct Sidebar: View {
         .background(PT.fg.opacity(PT.panelAlpha))
         .pBorder(PT.border)
         .padding([.leading, .vertical], 10)
+    }
+
+    /// Claude Code-fanen vises bare når Claude Code er installert.
+    private var showsClaude: Bool { b.sidebarShowsClaude && b.claudeCLI != nil }
+
+    /// En av de to fanene øverst i sidepanelet («Navigasjon» og «Claude Code»).
+    private func tab(_ text: String, active: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(text)
+            .lineLimit(1)
+            .font(.system(size: 12, weight: .medium))
+            .foregroundStyle(active ? PT.navActive : PT.link)
+            .frame(maxWidth: .infinity)
+            .frame(height: 28)
+            .background(active ? PT.pressedBg : PT.fg)
+            .pBorder(active ? PT.pressedBorder : PT.border.opacity(0.6))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(active ? .isSelected : [])
     }
 
     private func header(_ text: String) -> some View {
