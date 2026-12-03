@@ -49,30 +49,19 @@ this.
 
 ## Features
 
-- An address bar you can type a path into (⌘L), back/forward/up, and a filter for the current folder.
-- Search by file name (⌘F): the filter field searches the current folder, the folder with its subfolders,
-  or the whole Mac. Searches in subfolders and on the whole Mac use Spotlight, so results show up almost at
-  once and stay up to date. Up to 2,000 results are shown, with a Location column; ⌘R or *Show in Enclosing
-  Folder* opens the folder a result is in. On network disks, or in folders Spotlight leaves out, Filetastic
-  looks through the folders itself.
-- List or icon view, sorting by name, date modified, size or kind, with folders first.
-- Several windows at once (⌘N opens a new window in the current folder), each with its own folder,
-  history and selection.
-- Two trees side by side (⌘3 or the button next to the view buttons): expand folders in each tree and
-  drag files from one to the other (⌥ copies), or select files and use Move/Copy in the middle. Files
-  go into the folder selected in the other tree, or to the top of that tree.
-- Show or hide hidden files with one button.
-- Quick Look with the space bar; the arrow keys move through the file list while the preview is open.
-- A sidebar with favourites and connected disks. Right-click a folder to add it to or remove it from
-  the favourites. The Trash sits at the bottom: drop files on it to move them there, and right-click
-  it or press ⇧⌘⌫ to empty it (after you confirm).
-- Copy, paste, duplicate, rename, new folder, drag and drop (⌥ copies), and ⌘Z to undo.
-- ⌘⌫ or Delete (⌦) moves items to the Trash. ⇧⌦ deletes them permanently after you confirm.
-- The status bar shows the number of items, free space and the total size of the selection
-  (folders are counted with all their contents).
-- Open a folder in Terminal or in [Tabby](https://tabby.sh) (when installed).
-- A theme dialog with five themes, text size for the file list and an option to show the background
-  image (off by default).
+- Address bar you can type a path into (⌘L)
+- One button to show or hide hidden files
+- Search the folder, its subfolders or the whole Mac (⌘F)
+- Two trees side by side for moving and copying files (⌘3)
+- List or icon view, with folders first
+- Several windows, each with its own folder and history
+- Quick Look with the space bar
+- Favourites, disks and the Trash in the sidebar
+- Total size of the selection, folders included, in the status bar
+- Undo with ⌘Z
+- Open a folder in Terminal or [Tabby](https://tabby.sh)
+- Five colour themes and adjustable text size
+- Claude Code projects, orange project folders and one-click buttons (see [Claude Code](#claude-code))
 
 ## Claude Code
 
