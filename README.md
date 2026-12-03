@@ -1,8 +1,11 @@
 # Filetastic
 
 A file explorer for macOS with a browser-style address bar and a single button for showing hidden
-files. Same look and themes as [FediMactastic](https://github.com/Gauteweb/FediMactastic): five
-colour themes (green by default) with sharp corners and thin borders, and an optional veiled
+files. If you work with Claude Code, Filetastic has features you won't find in Finder: it lists your
+Claude Code projects, marks every folder in them in orange, and opens a project in Claude Code or
+Visual Studio Code with one click (see [Claude Code](#claude-code)).
+
+Five colour themes (green by default) with sharp corners and thin borders, and an optional veiled
 background image. The interface is in Norwegian (Bokmål) when macOS uses Norwegian, and in English
 otherwise.
 
