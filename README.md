@@ -67,17 +67,29 @@ this.
 - ⌘⌫ or Delete (⌦) moves items to the Trash. ⇧⌦ deletes them permanently after you confirm.
 - The status bar shows the number of items, free space and the total size of the selection
   (folders are counted with all their contents).
-- When Claude Code is installed, two tabs sit at the top of the sidebar: *Navigation* (favourites and
-  disks) and *Claude Code*, which lists the folders Claude Code has been used in (read from
-  `~/.claude.json`), most recently used first.
-- Folders in Claude Code projects have orange folder icons, like the Claude logo: the project folder
-  and every folder below it.
-- In a project folder, buttons above the file list open the folder in Claude Code or in Visual Studio
-  Code. Each button only shows when the app is installed.
-- Open a folder in Terminal, in [Tabby](https://tabby.sh) or in Claude Code (when installed).
-  Claude Code starts in Tabby if Tabby is installed, otherwise in Terminal.
+- Open a folder in Terminal or in [Tabby](https://tabby.sh) (when installed).
 - A theme dialog with five themes, text size for the file list and an option to show the background
   image (off by default).
+
+## Claude Code
+
+When [Claude Code](https://claude.com/claude-code) is installed, Filetastic helps you find and open
+your projects. A *project* is a folder Claude Code has been used in: Filetastic reads the list from
+`~/.claude.json` and updates it each time you switch back to the app. Your home folder is not counted
+as a project.
+
+- **Projects in the sidebar.** Two tabs sit at the top of the sidebar: *Navigation* (favourites and
+  disks) and *Claude Code*, which lists your projects, most recently used first. Right-click a
+  project to open it in Claude Code, Terminal or Finder. With two trees side by side (⌘3), the
+  projects are also in the location menu of each tree.
+- **Orange folders.** Project folders and every folder below them have orange folder icons, like the
+  Claude logo, so you can see at a glance what belongs to a project.
+- **Buttons in the project folder.** In a project folder (not in the folders below it), buttons above
+  the file list open the folder in Claude Code or in Visual Studio Code. Each button only shows when
+  the app is installed.
+- **Open any folder in Claude Code** from the File menu or by right-clicking a folder or the
+  background of the file list. Claude Code starts in Tabby if Tabby is installed, otherwise in
+  Terminal.
 
 ## Access to protected folders
 
