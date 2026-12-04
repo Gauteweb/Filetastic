@@ -531,6 +531,9 @@ private struct TreePaneView: View {
             .fixedSize()
             .padding(.horizontal, 6)
             .help(L("dual_places"))
+            TopIconButton(icon: "house", help: L("place_home") + " (⇧⌘H)", enabled: pane.root.path != FileManager.default.homeDirectoryForCurrentUser.standardizedFileURL.path) {
+                pane.setRoot(FileManager.default.homeDirectoryForCurrentUser)
+            }
             PField(placeholder: L("address_placeholder"), text: $address, onSubmit: {
                 if !pane.goTo(address: address) {
                     NSSound.beep()
