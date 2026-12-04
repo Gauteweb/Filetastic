@@ -79,9 +79,9 @@ struct ContentArea: View {
         case .end:
             b.selectEdge(last: true)
             return .handled
-        case .return:
-            // Som i Finder: ↩ endrer navn, ⌘↓ eller dobbeltklikk åpner
-            if b.selection.count == 1, let item = b.selectedItems.first { b.presentRename(item) }
+        case .return where !cmd:
+            // ↩ åpner: går inn i mappen eller åpner filen. ⌘↩ endrer navn (menykommandoen).
+            b.openSelection()
             return .handled
         case .space:
             b.toggleQuickLook()
@@ -176,7 +176,7 @@ private struct ProjectBar: View {
     var body: some View {
         HStack(spacing: 8) {
             if b.claudeCLI != nil {
-                ProjectButton(text: L("menu_open_in_claude"), icon: "sparkle",
+                ProjectButton(text: L("menu_open_in_claude") + "  ⌥⌘K", icon: "sparkle",
                               background: Color(nsColor: ClaudeFolders.color), foreground: .white) {
                     b.openInClaude(b.url)
                 }

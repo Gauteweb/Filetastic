@@ -78,6 +78,9 @@ private struct TopBar: View {
                 TopIconButton(icon: "paintpalette.fill", help: L("theme_button")) {
                     b.ui.present(ThemePickerDialog())
                 }
+                TopIconButton(icon: "questionmark", help: L("menu_shortcuts") + " (⌘?)") {
+                    b.ui.present(ShortcutsDialog())
+                }
             }
             .padding(.horizontal, 8)
             .frame(height: 50)

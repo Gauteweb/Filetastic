@@ -18,6 +18,31 @@ final class DualTree {
 
     func other(_ pane: TreePane) -> TreePane { pane === left ? right : left }
 
+    /// Treet som har tastaturet.
+    var active: TreePane { activeIsLeft ? left : right }
+
+    /// ⇥: tastaturet går til det andre treet.
+    func switchSide() { activeIsLeft.toggle() }
+
+    /// ⌥⌘U: trærne bytter rotmappe.
+    func swapSides() {
+        let l = left.root, r = right.root
+        left.setRoot(r)
+        right.setRoot(l)
+    }
+
+    /// ⌥⌘← / ⌥⌘→: mappen som er valgt i det aktive treet (eller mappen en valgt fil ligger i, eller roten)
+    /// vises i treet på den siden pilen peker. Peker pilen mot det aktive treet, vises den der.
+    func showSelection(inLeft: Bool) {
+        let from = active
+        var folder = from.root
+        if let item = from.selectedItems.first {
+            folder = item.isFolder ? item.url : item.url.deletingLastPathComponent()
+        }
+        (inLeft ? left : right).setRoot(folder)
+        activeIsLeft = inLeft
+    }
+
     /// Flytter eller kopierer det som er valgt i [from] til målmappen i det andre treet.
     func send(from: TreePane, move: Bool) {
         let items = from.selectedItems
@@ -55,6 +80,7 @@ final class TreePane {
     @ObservationIgnored private var watchers: [String: DirWatcher] = [:]
     @ObservationIgnored private var dirty: Set<String> = []
     @ObservationIgnored private var reloadWork: DispatchWorkItem?
+    @ObservationIgnored private var pendingSelection: Set<String> = []
 
     init(key: String, fallback: URL, browser: Browser) {
         self.key = key
@@ -134,6 +160,15 @@ final class TreePane {
                     return a.name.localizedStandardCompare(b.name) == .orderedAscending
                 }
                 errors[path] = nil
+                let found = pendingSelection.filter { p in list.contains { $0.path == p } }
+                if !found.isEmpty {
+                    pendingSelection = []
+                    selection = found
+                    anchor = found.first
+                    cursor = found.first
+                    scrollTarget = cursor
+                    scrollTick += 1
+                }
             case .failure(let e):
                 children[path] = []
                 errors[path] = LoadError(e)
@@ -238,6 +273,15 @@ final class TreePane {
 
     var selectedItems: [FileItem] { itemRows.filter { selection.contains($0.path) } }
 
+    /// Velger [path] når mappen den ligger i er lest inn på nytt (etter å ha endret navn eller duplisert).
+    func selectWhenLoaded(_ paths: Set<String>) {
+        guard let first = paths.first else { return }
+        let parent = URL(fileURLWithPath: first).deletingLastPathComponent().standardizedFileURL.path
+        guard parent == root.path || expanded.contains(parent) else { return }
+        pendingSelection = paths
+        load(parent)
+    }
+
     /// Mappen filer fra det andre treet havner i: den valgte mappen når det er valgt nøyaktig én, ellers roten.
     var target: URL {
         if selection.count == 1, let item = selectedItems.first, item.isFolder { return item.url }
@@ -316,6 +360,14 @@ final class TreePane {
         }
     }
     #endif
+
+    /// ↩: en mappe blir roten i treet (man går inn i den), en fil åpnes.
+    func openSelection() {
+        let items = selectedItems
+        guard !items.isEmpty else { NSSound.beep(); return }
+        for item in items where !item.isFolder { NSWorkspace.shared.open(item.url) }
+        if let folder = items.first(where: \.isFolder) { setRoot(folder.url) }
+    }
 
     /// → folder ut mappen, ← folder den inn eller går til mappen over.
     func expandOrCollapse(open: Bool) {
@@ -397,6 +449,7 @@ private struct TreePaneView: View {
         .onKeyPress(phases: .down) { handleKey($0) }
         .onDrop(of: [.fileURL], isTargeted: $dropTarget) { b.drop($0, into: pane.root) }
         .onChange(of: focused) { if focused { b.dual.activeIsLeft = isLeft } }
+        .onChange(of: b.dual.activeIsLeft) { if b.dual.activeIsLeft == isLeft { focused = true } }
         .onChange(of: pane.root, initial: true) { address = pane.root.path }
         .onAppear { if isLeft { focused = true } }
     }
@@ -513,7 +566,19 @@ private struct TreePaneView: View {
     private func handleKey(_ p: KeyPress) -> KeyPress.Result {
         let shift = p.modifiers.contains(.shift)
         let cmd = p.modifiers.contains(.command)
+        // F5 kopierer og F6 flytter til det andre treet, som i Total Commander (med fn på de fleste Mac-tastaturer)
+        switch p.characters {
+        case "\u{F708}": b.dual.send(from: pane, move: false); return .handled
+        case "\u{F709}": b.dual.send(from: pane, move: true); return .handled
+        default: break
+        }
         switch p.key {
+        case .tab:
+            b.dual.switchSide()
+            return .handled
+        case .return where !cmd:
+            pane.openSelection()
+            return .handled
         case .upArrow:
             if cmd { pane.goUp() } else { pane.moveSelection(-1, extend: shift) }
             return .handled
@@ -602,6 +667,7 @@ private struct TreeRow: View {
             Button(pane.isExpanded(item) ? L("dual_collapse") : L("dual_expand")) { pane.toggle(item) }
             Button(L("dual_set_root")) { pane.setRoot(item.url) }
             Button(L("dual_open_other")) { d.other(pane).setRoot(item.url) }
+            if b.claudeCLI != nil { Button(L("menu_open_in_claude")) { b.openInClaude(item.url) } }
         } else {
             Button(L("menu_open")) { NSWorkspace.shared.open(item.url) }
         }

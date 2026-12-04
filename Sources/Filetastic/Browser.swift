@@ -417,6 +417,9 @@ final class Browser {
 
     var selectedItems: [FileItem] { visible.filter { selection.contains($0.path) } }
 
+    /// Det menykommandoene virker på: utvalget i fillisten, eller i det aktive treet når to trær vises.
+    var commandItems: [FileItem] { dualTree ? dual.active.selectedItems : selectedItems }
+
     /// Regner ut størrelsen på utvalget. Filer er kjent fra før; mapper gås gjennom i bakgrunnen,
     /// og en pågående beregning avbrytes når utvalget endres.
     private func updateSelectionSize(onlyIfChanged: Bool = false) {
@@ -616,6 +619,17 @@ final class Browser {
     /// Vi lager et lite .command-skript som terminalen kjører (Terminal krever da ingen automasjonstillatelse, og Tabby
     /// kjører .command-filer gitt på kommandolinjen uten å spørre). Skriptet sletter seg selv, og når Claude avsluttes
     /// står skallet igjen i mappen.
+    /// ⌥⌘K: åpner Claude Code i den valgte mappen, ellers i mappen man står i
+    /// (i to trær: det aktive treets valgte mappe, ellers roten).
+    func openClaudeHere() {
+        let items = commandItems
+        if items.count == 1, items[0].isFolder {
+            openInClaude(items[0].url)
+        } else {
+            openInClaude(dualTree ? dual.active.root : url)
+        }
+    }
+
     func openInClaude(_ folder: URL) {
         guard let claude = claudeCLI else { return }
         let tabby = tabbyApp
@@ -794,6 +808,7 @@ final class Browser {
         anchor = selection.first
         cursor = anchor
         reload()
+        if dualTree { dual.active.selectWhenLoaded(selection) }
         return nil
     }
 
@@ -832,6 +847,7 @@ final class Browser {
         }
         if !created.isEmpty { selection = created }
         reload()
+        if dualTree { dual.active.selectWhenLoaded(created) }
     }
 
     // MARK: Utklippstavle, dra og slipp

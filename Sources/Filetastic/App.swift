@@ -113,6 +113,17 @@ private func run(dual: Bool = false, _ action: (Browser) -> Void) {
     action(b)
 }
 
+/// Kjører en kommando for de to trærne, bare når de vises og ingen dialog er åpen.
+@MainActor
+private func runDual(_ action: (DualTree) -> Void) {
+    run(dual: true) { b in if b.dualTree { action(b.dual) } }
+}
+
+@MainActor
+private func openCommand(_ b: Browser) {
+    if b.dualTree { b.dual.active.openSelection() } else { b.openSelection() }
+}
+
 /// Menylinjen: Arkiv, Rediger, Vis og Gå, med de samme hurtigtastene som i Finder.
 struct AppCommands: Commands {
     @Environment(\.openWindow) private var openWindow
@@ -127,21 +138,27 @@ struct AppCommands: Commands {
             Button(L("menu_new_folder")) { run { $0.presentNewFolder() } }
                 .keyboardShortcut("n", modifiers: [.command, .shift])
             Button(L("menu_open")) {
-                if let t = editingText { t.moveToEndOfDocument(nil) } else { run { $0.openSelection() } }
+                if let t = editingText { t.moveToEndOfDocument(nil) } else { run(dual: true) { openCommand($0) } }
             }
             .keyboardShortcut(.downArrow, modifiers: .command)
-            Button(L("menu_open")) { run { $0.openSelection() } }
+            Button(L("menu_open")) { run(dual: true) { openCommand($0) } }
                 .keyboardShortcut("o")
             Button(L("menu_quick_look")) { run { $0.toggleQuickLook() } }
                 .keyboardShortcut("y")
             Divider()
-            Button(L("menu_get_info")) { run { b in b.selectedItems.first.map { b.presentInfo($0) } } }
+            Button(L("menu_get_info")) { run(dual: true) { b in b.commandItems.first.map { b.presentInfo($0) } } }
                 .keyboardShortcut("i")
-            Button(L("menu_rename")) { run { b in b.selectedItems.first.map { b.presentRename($0) } } }
-            Button(L("menu_duplicate")) { run { $0.duplicate($0.selectedItems) } }
+            Button(L("menu_rename")) {
+                run(dual: true) { b in
+                    let items = b.commandItems
+                    if items.count == 1 { b.presentRename(items[0]) } else { NSSound.beep() }
+                }
+            }
+            .keyboardShortcut(.return, modifiers: .command)
+            Button(L("menu_duplicate")) { run(dual: true) { $0.duplicate($0.commandItems) } }
                 .keyboardShortcut("d")
             Divider()
-            Button(L("menu_reveal_in_finder")) { run { $0.revealInFinder($0.selectedItems) } }
+            Button(L("menu_reveal_in_finder")) { run(dual: true) { $0.revealInFinder($0.commandItems) } }
                 .keyboardShortcut("r", modifiers: [.command, .shift])
             Button(L("menu_open_in_terminal")) { run { $0.openInTerminal($0.url) } }
                 .keyboardShortcut("t", modifiers: [.command, .option])
@@ -149,11 +166,12 @@ struct AppCommands: Commands {
                 Button(L("menu_open_in_tabby")) { run { $0.openInTabby($0.url) } }
             }
             if Browser.claudeCLIPath != nil {
-                Button(L("menu_open_in_claude")) { run { $0.openInClaude($0.url) } }
+                Button(L("menu_open_in_claude")) { run(dual: true) { $0.openClaudeHere() } }
+                    .keyboardShortcut("k", modifiers: [.command, .option])
             }
             Divider()
             Button(L("menu_trash")) {
-                if let t = editingText { t.deleteToBeginningOfLine(nil) } else { run { $0.trash($0.selectedItems) } }
+                if let t = editingText { t.deleteToBeginningOfLine(nil) } else { run(dual: true) { $0.trash($0.commandItems) } }
             }
             .keyboardShortcut(.delete, modifiers: .command)
             Button(L("menu_empty_trash")) { run { $0.presentEmptyTrash() } }
@@ -161,7 +179,7 @@ struct AppCommands: Commands {
         }
         CommandGroup(after: .pasteboard) {
             Divider()
-            Button(L("menu_copy_path")) { run { $0.copyPaths($0.selectedItems) } }
+            Button(L("menu_copy_path")) { run(dual: true) { $0.copyPaths($0.commandItems) } }
                 .keyboardShortcut("c", modifiers: [.command, .option])
             Button(L("menu_move_here")) {
                 if editingText == nil { run { $0.paste(move: true) } }
@@ -175,6 +193,20 @@ struct AppCommands: Commands {
                 .keyboardShortcut("2")
             Button(L("menu_dual")) { run(dual: true) { $0.dualTree.toggle() } }
                 .keyboardShortcut("3")
+            Menu(L("menu_dual_commands")) {
+                Button(L("dual_copy_to_other") + "  F5") { runDual { $0.send(from: $0.active, move: false) } }
+                    .keyboardShortcut("c", modifiers: [.command, .shift])
+                Button(L("dual_move_to_other") + "  F6") { runDual { $0.send(from: $0.active, move: true) } }
+                    .keyboardShortcut("m", modifiers: [.command, .shift])
+                Divider()
+                Button(L("dual_show_left")) { runDual { $0.showSelection(inLeft: true) } }
+                    .keyboardShortcut(.leftArrow, modifiers: [.command, .option])
+                Button(L("dual_show_right")) { runDual { $0.showSelection(inLeft: false) } }
+                    .keyboardShortcut(.rightArrow, modifiers: [.command, .option])
+                Button(L("dual_swap")) { runDual { $0.swapSides() } }
+                    .keyboardShortcut("u", modifiers: [.command, .option])
+                Button(L("dual_switch_side") + "  ⇥") { runDual { $0.switchSide() } }
+            }
             Divider()
             Button(L("menu_toggle_hidden")) { run(dual: true) { $0.showHidden.toggle() } }
                 .keyboardShortcut(".", modifiers: [.command, .shift])
@@ -193,12 +225,16 @@ struct AppCommands: Commands {
             Button(L("forward")) { run { $0.goForward() } }
                 .keyboardShortcut("]")
             Button(L("up")) {
-                if let t = editingText { t.moveToBeginningOfDocument(nil) } else { run { $0.goUp() } }
+                if let t = editingText {
+                    t.moveToBeginningOfDocument(nil)
+                } else {
+                    run(dual: true) { b in if b.dualTree { b.dual.active.goUp() } else { b.goUp() } }
+                }
             }
             .keyboardShortcut(.upArrow, modifiers: .command)
             Divider()
             ForEach(Array(Place.builtIn.prefix(5).enumerated()), id: \.offset) { i, p in
-                Button(p.name) { run { $0.go(p.url) } }
+                Button(p.name) { run(dual: true) { b in if b.dualTree { b.dual.active.setRoot(p.url) } else { b.go(p.url) } } }
                     .keyboardShortcut(KeyEquivalent(["h", "d", "o", "l", "a"][i]), modifiers: i == 3 ? [.command, .option] : [.command, .shift])
             }
             Divider()
@@ -210,6 +246,10 @@ struct AppCommands: Commands {
                 }
             }
                 .keyboardShortcut("r")
+        }
+        CommandGroup(replacing: .help) {
+            Button(L("menu_shortcuts")) { run(dual: true) { $0.ui.present(ShortcutsDialog()) } }
+                .keyboardShortcut("/", modifiers: [.command, .shift])
         }
         CommandGroup(replacing: .appInfo) {
             Button(L("menu_about")) { Browser.active?.ui.present(AboutDialog()) }

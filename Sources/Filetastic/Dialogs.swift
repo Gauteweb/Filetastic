@@ -392,3 +392,110 @@ struct OpenWithDialog: View {
         }
     }
 }
+
+// MARK: - Hurtigtaster
+
+/// Oversikt over alle hurtigtastene, gruppert. Åpnes med ?-knappen øverst eller ⌘?.
+struct ShortcutsDialog: View {
+    private typealias Row = (keys: String, text: String)
+
+    private var sections: [(title: String, rows: [Row])] {
+        [
+            (L("sc_section_general"), [
+                ("⌘N", L("menu_new_window")),
+                ("⌘1 / ⌘2 / ⌘3", L("menu_as_list") + " / " + L("menu_as_icons") + " / " + L("menu_dual")),
+                ("⌘F", L("menu_filter")),
+                ("⌘L", L("menu_go_to_address")),
+                ("⌘R", L("menu_refresh")),
+                ("⇧⌘.", L("menu_toggle_hidden")),
+                ("⌥⌘S", L("menu_toggle_sidebar")),
+                ("⌘Z / ⇧⌘Z", L("sc_undo")),
+                ("⌘?", L("menu_shortcuts")),
+            ]),
+            (L("sc_section_navigate"), [
+                ("⌘[ / ⌘]", L("back") + " / " + L("forward")),
+                ("⌘↑", L("up")),
+                ("⇧⌘H", L("place_home")),
+                ("⇧⌘D", L("place_desktop")),
+                ("⇧⌘O", L("place_documents")),
+                ("⌥⌘L", L("place_downloads")),
+                ("⇧⌘A", L("place_applications")),
+            ]),
+            (L("sc_section_files"), [
+                ("↩", L("sc_open_enter")),
+                ("⌘↓ / ⌘O", L("menu_open")),
+                ("⌘↩", L("menu_rename")),
+                ("Space / ⌘Y", L("menu_quick_look")),
+                ("⌘I", L("menu_get_info")),
+                ("⌘D", L("menu_duplicate")),
+                ("⇧⌘N", L("menu_new_folder")),
+                ("⌘C / ⌘V", L("sc_copy_paste")),
+                ("⌥⌘V", L("menu_move_here")),
+                ("⌥⌘C", L("menu_copy_path")),
+                ("⇧⌘R", L("menu_reveal_in_finder")),
+                ("⌥⌘T", L("menu_open_in_terminal")),
+                ("⌥⌘K", L("sc_open_claude")),
+                ("⌘⌫ / ⌦", L("menu_trash")),
+                ("⇧⌦", L("sc_delete_forever")),
+                ("⇧⌘⌫", L("menu_empty_trash")),
+            ]),
+            (L("sc_section_list"), [
+                ("↑ ↓ ← →", L("sc_move_selection")),
+                ("⇧ + ↑ ↓", L("sc_extend_selection")),
+                ("Home / End", L("sc_first_last")),
+                ("⌘A", L("sc_select_all")),
+                ("a–z", L("sc_type_select")),
+                ("esc", L("sc_clear")),
+                ("⌘R", L("sc_show_in_folder")),
+            ]),
+            (L("sc_section_dual"), [
+                ("⇥", L("dual_switch_side")),
+                ("F5 / ⇧⌘C", L("dual_copy_to_other")),
+                ("F6 / ⇧⌘M", L("dual_move_to_other")),
+                ("⌥⌘← / ⌥⌘→", L("dual_show_left") + " / " + L("dual_show_right")),
+                ("⌥⌘U", L("dual_swap")),
+                ("→ / ←", L("sc_tree_arrows")),
+                ("⌘↑", L("sc_tree_up")),
+                (L("sc_drag"), L("sc_drag_copy")),
+            ]),
+            (L("sc_section_address"), [
+                ("↩", L("sc_address_go")),
+                ("⇥", L("sc_address_complete")),
+                ("esc", L("sc_address_cancel")),
+            ]),
+        ]
+    }
+
+    var body: some View {
+        PDialog(L("menu_shortcuts"), buttons: [.close()], width: 560) {
+            VStack(alignment: .leading, spacing: 18) {
+                ForEach(sections, id: \.title) { section in
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text(section.title)
+                            .font(.system(size: PF.body, weight: .bold))
+                            .foregroundStyle(PT.topBarText)
+                            .padding(.bottom, 6)
+                        ForEach(Array(section.rows.enumerated()), id: \.offset) { i, row in
+                            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                                Text(row.keys)
+                                    .font(.system(size: PF.body, weight: .semibold).monospaced())
+                                    .foregroundStyle(PT.link)
+                                    .frame(width: 170, alignment: .leading)
+                                Text(row.text)
+                                    .foregroundStyle(PT.text)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            .padding(.vertical, 5)
+                            .padding(.horizontal, 6)
+                            .background(i.isMultiple(of: 2) ? PT.border.opacity(0.08) : Color.clear)
+                        }
+                    }
+                }
+                Text(L("sc_fn_note"))
+                    .font(.system(size: PF.small))
+                    .foregroundStyle(PT.muted)
+            }
+        }
+    }
+}
