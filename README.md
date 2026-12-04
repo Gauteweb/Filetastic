@@ -53,7 +53,8 @@ this.
 - One button to show or hide hidden files
 - Search the folder, its subfolders or the whole Mac (⌘F)
 - Two trees side by side for moving and copying files (⌘3), with keys like Total Commander:
-  ⇥ switches tree, F5 copies and F6 moves to the other tree
+  F5 copies and F6 moves to the other tree, and buttons show the same folder on both sides
+- ⇥ and ⇧⇥ move between the address bar, the sidebar and the file list (or the two trees)
 - ↩ opens the selected folder or file, ⌘↩ renames
 - Open Claude Code in any folder with ⌥⌘K
 - All keyboard shortcuts behind the ? button (⌘?)

@@ -24,6 +24,29 @@ final class DualTree {
     /// ⇥: tastaturet går til det andre treet.
     func switchSide() { activeIsLeft.toggle() }
 
+    /// Feltene ⇥ går mellom, i rekkefølge: venstre adresse, venstre tre, høyre adresse, høyre tre.
+    enum Slot: Equatable {
+        case address(left: Bool)
+        case tree(left: Bool)
+    }
+
+    private static let tabOrder: [Slot] = [.address(left: true), .tree(left: true), .address(left: false), .tree(left: false)]
+
+    private(set) var focusRequest: Slot?
+    private(set) var focusTick = 0
+
+    func focus(_ slot: Slot) {
+        focusRequest = slot
+        focusTick += 1
+    }
+
+    /// ⇥ går til neste felt, ⇧⇥ til forrige.
+    func tab(from slot: Slot, backwards: Bool) {
+        let order = Self.tabOrder
+        let i = order.firstIndex(of: slot) ?? 0
+        focus(order[(i + (backwards ? order.count - 1 : 1)) % order.count])
+    }
+
     /// ⌥⌘U: trærne bytter rotmappe.
     func swapSides() {
         let l = left.root, r = right.root
@@ -415,6 +438,13 @@ struct DualTreeView: View {
             PButton(text: L("dual_copy_left"), enabled: !d.right.selection.isEmpty, help: L("dual_copy_left_help"), expand: true) {
                 d.send(from: d.right, move: false)
             }
+            PDivider(color: PT.border.opacity(0.4)).padding(.vertical, 4)
+            PButton(text: L("dual_path_right"), enabled: d.left.root != d.right.root, help: L("dual_path_right_help"), expand: true) {
+                d.right.setRoot(d.left.root)
+            }
+            PButton(text: L("dual_path_left"), enabled: d.left.root != d.right.root, help: L("dual_path_left_help"), expand: true) {
+                d.left.setRoot(d.right.root)
+            }
             Spacer()
         }
         .frame(width: 112)
@@ -426,6 +456,7 @@ private struct TreePaneView: View {
     let pane: TreePane
     let isLeft: Bool
     @FocusState private var focused: Bool
+    @FocusState private var addressFocused: Bool
     @ViewState private var dropTarget = false
     @ViewState private var address = ""
 
@@ -441,7 +472,14 @@ private struct TreePaneView: View {
             footer
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(PT.fg.opacity(PT.panelAlpha))
+        .background {
+            // Treet som har tastaturet er litt lysere, så man ser hvor piltastene virker
+            ZStack {
+                PT.fg.opacity(PT.panelAlpha)
+                Color.white.opacity(active && focused ? 0.08 : 0)
+            }
+        }
+        .animation(.easeOut(duration: 0.12), value: active && focused)
         .pBorder(dropTarget || (active && focused) ? PT.link : PT.border, dropTarget ? 2 : 1)
         .focusable()
         .focused($focused)
@@ -449,7 +487,15 @@ private struct TreePaneView: View {
         .onKeyPress(phases: .down) { handleKey($0) }
         .onDrop(of: [.fileURL], isTargeted: $dropTarget) { b.drop($0, into: pane.root) }
         .onChange(of: focused) { if focused { b.dual.activeIsLeft = isLeft } }
-        .onChange(of: b.dual.activeIsLeft) { if b.dual.activeIsLeft == isLeft { focused = true } }
+        .onChange(of: b.dual.activeIsLeft) { if b.dual.activeIsLeft == isLeft && !addressFocused { focused = true } }
+        .onChange(of: addressFocused) { if addressFocused { b.dual.activeIsLeft = isLeft } }
+        .onChange(of: b.dual.focusTick) {
+            switch b.dual.focusRequest {
+            case .address(let left) where left == isLeft: addressFocused = true
+            case .tree(let left) where left == isLeft: focused = true
+            default: break
+            }
+        }
         .onChange(of: pane.root, initial: true) { address = pane.root.path }
         .onAppear { if isLeft { focused = true } }
     }
@@ -485,14 +531,16 @@ private struct TreePaneView: View {
             .fixedSize()
             .padding(.horizontal, 6)
             .help(L("dual_places"))
-            PField(placeholder: L("address_placeholder"), text: $address) {
+            PField(placeholder: L("address_placeholder"), text: $address, onSubmit: {
                 if !pane.goTo(address: address) {
                     NSSound.beep()
                     b.ui.toast(L("error_path_not_found", address))
                     address = pane.root.path
                 }
                 focused = true
-            }
+            }, focused: $addressFocused, onTab: { back in
+                b.dual.tab(from: .address(left: isLeft), backwards: back)
+            })
         }
         .padding(6)
         .background(PT.topBar.opacity(0.6))
@@ -573,8 +621,8 @@ private struct TreePaneView: View {
         default: break
         }
         switch p.key {
-        case .tab:
-            b.dual.switchSide()
+        case .tab, KeyEquivalent("\u{19}"):
+            b.dual.tab(from: .tree(left: isLeft), backwards: p.key != .tab || shift)
             return .handled
         case .return where !cmd:
             pane.openSelection()

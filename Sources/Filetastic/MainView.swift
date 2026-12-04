@@ -119,6 +119,8 @@ private struct AddressBar: View {
                 text: $text,
                 focusTick: b.focusAddressTick,
                 showHidden: b.showHidden,
+                currentPath: b.url.path,
+                onTab: { b.tab(from: .address, backwards: $0) },
                 onCommit: commit,
                 onCancel: {
                     text = b.url.path
@@ -183,6 +185,9 @@ private struct AddressField: NSViewRepresentable {
     @Binding var text: String
     var focusTick: Int
     var showHidden: Bool
+    /// Mappen man står i. Er teksten uendret, flytter ⇥ fokus videre i stedet for å fullføre.
+    var currentPath: String
+    var onTab: (Bool) -> Void
     var onCommit: (String) -> Void
     var onCancel: () -> Void
     var onEditing: (Bool) -> Void
@@ -250,7 +255,15 @@ private struct AddressField: NSViewRepresentable {
                 parent.onCancel()
                 return true
             case #selector(NSResponder.insertTab(_:)):
-                complete(textView)
+                let t = textView.string
+                if t.isEmpty || t == parent.currentPath || t == parent.currentPath + "/" {
+                    parent.onTab(false)
+                } else {
+                    complete(textView)
+                }
+                return true
+            case #selector(NSResponder.insertBacktab(_:)):
+                parent.onTab(true)
                 return true
             default:
                 return false
@@ -305,7 +318,8 @@ private struct FilterField: View {
     var body: some View {
         @Bindable var b = b
         HStack(spacing: 6) {
-            PField(placeholder: L("filter_placeholder"), text: $b.filter, icon: "line.3.horizontal.decrease", focused: $focused)
+            PField(placeholder: L("filter_placeholder"), text: $b.filter, icon: "line.3.horizontal.decrease", focused: $focused,
+                   onTab: { b.tab(from: .list, backwards: $0) })
                 .overlay(alignment: .trailing) {
                     if !b.filter.isEmpty {
                         Button {
@@ -329,6 +343,7 @@ private struct FilterField: View {
 
 private struct Sidebar: View {
     @Environment(Browser.self) private var b
+    @FocusState private var focused: Bool
 
     var body: some View {
         VStack(spacing: 0) {
@@ -364,9 +379,48 @@ private struct Sidebar: View {
             SidebarRow(place: .trash, isTrash: true).padding(8)
         }
         .frame(width: 200)
-        .background(PT.fg.opacity(PT.panelAlpha))
-        .pBorder(PT.border)
+        .background {
+            // Litt lysere når sidepanelet har tastaturet (⇥), som trærne i to-tre-visningen
+            ZStack {
+                PT.fg.opacity(PT.panelAlpha)
+                Color.white.opacity(focused ? 0.08 : 0)
+            }
+        }
+        .animation(.easeOut(duration: 0.12), value: focused)
+        .pBorder(focused ? PT.link : PT.border)
+        .focusable()
+        .focused($focused)
+        .focusEffectDisabled()
+        .onKeyPress(phases: .down) { handleKey($0) }
+        .onChange(of: b.focusSidebarTick) { focused = true }
         .padding([.leading, .vertical], 10)
+    }
+
+    /// Stedene i den rekkefølgen de står, papirkurven nederst.
+    private var places: [Place] {
+        (showsClaude ? b.claudeProjects : b.favourites + b.volumes) + [.trash]
+    }
+
+    /// ↑ ↓ går til stedet over eller under (mappen åpnes med en gang), ↩ og → går til fillisten.
+    private func handleKey(_ p: KeyPress) -> KeyPress.Result {
+        let backtab = p.key == KeyEquivalent("\u{19}") || (p.key == .tab && p.modifiers.contains(.shift))
+        switch p.key {
+        case .tab, KeyEquivalent("\u{19}"):
+            b.tab(from: .sidebar, backwards: backtab)
+            return .handled
+        case .upArrow, .downArrow:
+            let list = places
+            guard !list.isEmpty else { return .handled }
+            let i = list.firstIndex { $0.id == b.url.path }
+            let next = i.map { min(max($0 + (p.key == .upArrow ? -1 : 1), 0), list.count - 1) } ?? (p.key == .upArrow ? list.count - 1 : 0)
+            b.go(list[next].url)
+            return .handled
+        case .return, .rightArrow:
+            b.requestListFocus()
+            return .handled
+        default:
+            return .ignored
+        }
     }
 
     /// Claude Code-fanen vises bare når Claude Code er installert.
@@ -435,7 +489,10 @@ private struct SidebarRow: View {
         .pBorder(active || dropTarget ? PT.pressedBorder : Color.clear)
         .contentShape(Rectangle())
         .onHover { hover = $0 }
-        .onTapGesture { b.go(place.url) }
+        .onTapGesture {
+            b.go(place.url)
+            b.requestListFocus()
+        }
         .onDrop(of: [.fileURL], isTargeted: $dropTarget) { isTrash ? b.dropToTrash($0) : b.drop($0, into: place.url) }
         .help(place.url.path)
         .contextMenu {

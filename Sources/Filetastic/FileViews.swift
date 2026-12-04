@@ -61,6 +61,9 @@ struct ContentArea: View {
         let shift = p.modifiers.contains(.shift)
         let grid = b.viewMode == .grid
         switch p.key {
+        case .tab, KeyEquivalent("\u{19}"):
+            b.tab(from: .list, backwards: p.key != .tab || shift)
+            return .handled
         case .upArrow:
             if cmd { b.goUp() } else { b.moveSelection(grid ? -b.gridColumns : -1, extend: shift) }
             return .handled

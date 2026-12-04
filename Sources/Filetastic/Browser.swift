@@ -115,6 +115,7 @@ final class Browser {
     private(set) var focusListTick = 0
     private(set) var focusAddressTick = 0
     private(set) var focusFilterTick = 0
+    private(set) var focusSidebarTick = 0
     private(set) var scrollTarget: String?
     private(set) var scrollTick = 0
     /// Antall kolonner i symbolvisningen (for piltastene opp og ned).
@@ -407,6 +408,23 @@ final class Browser {
     func requestListFocus() { focusListTick += 1 }
     func focusAddress() { focusAddressTick += 1 }
     func focusFilter() { focusFilterTick += 1 }
+    func focusSidebar() { focusSidebarTick += 1 }
+
+    /// Områdene ⇥ går mellom i vanlig visning: adresselinjen, sidepanelet (når det vises) og fillisten.
+    enum FocusArea { case address, sidebar, list }
+
+    /// ⇥ går til neste område, ⇧⇥ til forrige.
+    func tab(from area: FocusArea, backwards: Bool) {
+        var order: [FocusArea] = [.address]
+        if showSidebar { order.append(.sidebar) }
+        order.append(.list)
+        let i = order.firstIndex(of: area) ?? 0
+        switch order[(i + (backwards ? order.count - 1 : 1)) % order.count] {
+        case .address: focusAddress()
+        case .sidebar: focusSidebar()
+        case .list: requestListFocus()
+        }
+    }
 
     private func scrollTo(_ path: String) {
         scrollTarget = path

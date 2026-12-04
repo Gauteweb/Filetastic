@@ -270,6 +270,8 @@ struct PField: View {
     var monospaced = false
     var onSubmit: () -> Void = {}
     var focused: FocusState<Bool>.Binding? = nil
+    /// ⇥ / ⇧⇥ i feltet (true = bakover). Uten den flytter ⇥ fokus som vanlig.
+    var onTab: ((Bool) -> Void)? = nil
 
     var body: some View {
         HStack(spacing: 8) {
@@ -297,6 +299,11 @@ struct PField: View {
             .foregroundStyle(PT.text)
             .focusEffectDisabled()
             .onSubmit(onSubmit)
+            .onKeyPress(keys: [.tab, KeyEquivalent("\u{19}")], phases: .down) { p in
+                guard let onTab else { return .ignored }
+                onTab(p.key != .tab || p.modifiers.contains(.shift))
+                return .handled
+            }
         if let focused {
             f.focused(focused)
         } else {

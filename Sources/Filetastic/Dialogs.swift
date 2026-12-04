@@ -410,6 +410,7 @@ struct ShortcutsDialog: View {
                 ("⇧⌘.", L("menu_toggle_hidden")),
                 ("⌥⌘S", L("menu_toggle_sidebar")),
                 ("⌘Z / ⇧⌘Z", L("sc_undo")),
+                ("⇥ / ⇧⇥", L("sc_tab_areas")),
                 ("⌘?", L("menu_shortcuts")),
             ]),
             (L("sc_section_navigate"), [
@@ -449,7 +450,7 @@ struct ShortcutsDialog: View {
                 ("⌘R", L("sc_show_in_folder")),
             ]),
             (L("sc_section_dual"), [
-                ("⇥", L("dual_switch_side")),
+                ("⇥ / ⇧⇥", L("sc_dual_tab")),
                 ("F5 / ⇧⌘C", L("dual_copy_to_other")),
                 ("F6 / ⇧⌘M", L("dual_move_to_other")),
                 ("⌥⌘← / ⌥⌘→", L("dual_show_left") + " / " + L("dual_show_right")),
@@ -458,9 +459,13 @@ struct ShortcutsDialog: View {
                 ("⌘↑", L("sc_tree_up")),
                 (L("sc_drag"), L("sc_drag_copy")),
             ]),
+            (L("sc_section_sidebar"), [
+                ("↑ ↓", L("sc_sidebar_arrows")),
+                ("↩ / →", L("sc_sidebar_to_list")),
+            ]),
             (L("sc_section_address"), [
                 ("↩", L("sc_address_go")),
-                ("⇥", L("sc_address_complete")),
+                ("⇥", L("sc_address_complete_tab")),
                 ("esc", L("sc_address_cancel")),
             ]),
         ]

@@ -205,7 +205,7 @@ struct AppCommands: Commands {
                     .keyboardShortcut(.rightArrow, modifiers: [.command, .option])
                 Button(L("dual_swap")) { runDual { $0.swapSides() } }
                     .keyboardShortcut("u", modifiers: [.command, .option])
-                Button(L("dual_switch_side") + "  ⇥") { runDual { $0.switchSide() } }
+                Button(L("dual_switch_side")) { runDual { $0.switchSide() } }
             }
             Divider()
             Button(L("menu_toggle_hidden")) { run(dual: true) { $0.showHidden.toggle() } }
