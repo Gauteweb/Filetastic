@@ -426,6 +426,7 @@ private struct WindowConfigurator: NSViewRepresentable {
             if env["FILETASTIC_SELECT"] != nil { b.moveSelection(2, extend: false) }
             if env["FILETASTIC_DIALOG"] == "theme" { b.ui.present(ThemePickerDialog()) }
             if env["FILETASTIC_DIALOG"] == "info", let i = b.visible.first { b.presentInfo(i) }
+            if env["FILETASTIC_DIALOG"] == "usage" { b.ui.present(DiskUsageDialog()) }
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
                 // FILETASTIC_SCALE=2 gir skarpe bilder også på en skjerm som ikke er Retina
                 let scale = CGFloat(Double(env["FILETASTIC_SCALE"] ?? "") ?? 0)

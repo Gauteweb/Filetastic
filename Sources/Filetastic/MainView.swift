@@ -68,6 +68,11 @@ private struct TopBar: View {
                     b.dualTree.toggle()
                 }
                 .padding(.trailing, 4)
+                if !b.dualTree {
+                    TopIconButton(icon: "chart.pie", help: L("usage_button")) {
+                        b.ui.present(DiskUsageDialog())
+                    }
+                }
                 TopIconButton(
                     icon: b.showHidden ? "eye" : "eye.slash",
                     help: (b.showHidden ? L("hidden_hide") : L("hidden_show")) + " (⇧⌘.)",

@@ -209,9 +209,11 @@ func permissionsText(_ path: String) -> String {
 }
 
 /// Total størrelse og antall filer i en mappe (eller pakke). Kan avbrytes.
-func directorySize(_ url: URL) -> (bytes: Int64, files: Int) {
+/// [skipHidden]: hopp over skjulte filer og mapper (med punktum først eller merket skjult, som ~/Library) og alt i dem.
+func directorySize(_ url: URL, skipHidden: Bool = false) -> (bytes: Int64, files: Int) {
     let keys: [URLResourceKey] = [.fileSizeKey, .isRegularFileKey]
-    guard let en = FileManager.default.enumerator(at: url, includingPropertiesForKeys: keys, options: [], errorHandler: { _, _ in true })
+    let options: FileManager.DirectoryEnumerationOptions = skipHidden ? [.skipsHiddenFiles] : []
+    guard let en = FileManager.default.enumerator(at: url, includingPropertiesForKeys: keys, options: options, errorHandler: { _, _ in true })
     else { return (0, 0) }
     var total: Int64 = 0
     var count = 0

@@ -57,6 +57,7 @@ this.
 - ⇥ and ⇧⇥ move between the address bar, the sidebar and the file list (or the two trees)
 - ↩ opens the selected folder or file, ⌘↩ renames
 - Open Claude Code in any folder with ⌥⌘K
+- See which folders take up the most space in a pie chart
 - All keyboard shortcuts behind the ? button (⌘?)
 - List or icon view, with folders first
 - Several windows, each with its own folder and history
