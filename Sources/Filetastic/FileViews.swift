@@ -13,7 +13,7 @@ struct ContentArea: View {
                 SearchScopeBar()
                 PDivider(color: PT.border.opacity(0.5))
             } else if b.claudeCLI != nil || b.vscodeApp != nil,
-                      ClaudeFolders.shared.paths.contains(b.url.standardizedFileURL.path) {
+                      ClaudeFolders.shared.isProject(b.url.standardizedFileURL.path) {
                 ProjectBar()
                 PDivider(color: PT.border.opacity(0.5))
             }

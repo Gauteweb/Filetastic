@@ -416,7 +416,7 @@ private struct Sidebar: View {
         case .upArrow, .downArrow:
             let list = places
             guard !list.isEmpty else { return .handled }
-            let i = list.firstIndex { $0.id == b.url.path }
+            let i = list.firstIndex { b.isAt($0) }
             let next = i.map { min(max($0 + (p.key == .upArrow ? -1 : 1), 0), list.count - 1) } ?? (p.key == .upArrow ? list.count - 1 : 0)
             b.go(list[next].url)
             return .handled
@@ -466,7 +466,7 @@ private struct SidebarRow: View {
     @ViewState private var dropTarget = false
 
     var body: some View {
-        let active = b.url.path == place.id
+        let active = b.isAt(place)
         HStack(spacing: 8) {
             Image(systemName: place.icon)
                 .font(.system(size: 13))

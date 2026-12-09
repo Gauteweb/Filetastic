@@ -45,6 +45,9 @@ final class Browser {
     @ObservationIgnored private var dualStorage: DualTree?
 
     private(set) var url: URL
+    /// Stier med lenker fulgt, så et sted i sidepanelet merkes også når mappen er åpnet gjennom en lenke
+    /// (som `~/OneDrive - …` → `~/Library/CloudStorage/…`). Tømmes når listen blir for stor.
+    @ObservationIgnored private var realPaths: [String: String] = [:]
     private(set) var items: [FileItem] = [] { didSet { recompute() } }
     /// Filene som vises: uten skjulte (om de er skjult), filtrert og sortert.
     private(set) var visible: [FileItem] = []
@@ -198,6 +201,21 @@ final class Browser {
         favouritePaths
             .filter { FileManager.default.fileExists(atPath: $0) }
             .map { Place.favourite(path: $0) }
+    }
+
+    /// Om mappen som vises er [place], også når en av dem er nådd gjennom en lenke.
+    func isAt(_ place: Place) -> Bool {
+        let here = url.path
+        if here == place.id { return true }
+        return realPath(here) == realPath(place.id)
+    }
+
+    private func realPath(_ path: String) -> String {
+        if let r = realPaths[path] { return r }
+        if realPaths.count > 500 { realPaths.removeAll() }
+        let r = URL(fileURLWithPath: path).resolvingSymlinksInPath().standardizedFileURL.path
+        realPaths[path] = r
+        return r
     }
 
     func isFavourite(_ url: URL) -> Bool { favouritePaths.contains(url.standardizedFileURL.path) }

@@ -304,17 +304,56 @@ final class ClaudeFolders {
     static let shared = ClaudeFolders()
     /// Omtrent fargen i Claude-logoen.
     static let color = NSColor(srgbRed: 0xD9 / 255, green: 0x77 / 255, blue: 0x57 / 255, alpha: 1)
-    var paths: Set<String> = []
+    var paths: Set<String> = [] {
+        didSet {
+            realPaths = Set(paths.map(Self.real))
+            realCache.removeAll()
+        }
+    }
+    /// [paths] med lenker fulgt, så en mappe som nås gjennom en lenke (som `~/OneDrive - …` → `~/Library/CloudStorage/…`)
+    /// kjennes igjen uansett hvilken av stiene prosjektet er registrert med.
+    @ObservationIgnored private var realPaths: Set<String> = []
+    @ObservationIgnored private var realCache: [String: String] = [:]
+
+    private nonisolated static func real(_ path: String) -> String {
+        URL(fileURLWithPath: path).resolvingSymlinksInPath().standardizedFileURL.path
+    }
+
+    /// Stien med lenker fulgt. Mappen over slås opp én gang, så en mappeliste koster bare ett oppslag.
+    private func realPath(_ path: String) -> String {
+        let ns = path as NSString
+        let parent = ns.deletingLastPathComponent
+        if parent.isEmpty || parent == path { return Self.real(path) }
+        let realParent: String
+        if let c = realCache[parent] {
+            realParent = c
+        } else {
+            if realCache.count > 2000 { realCache.removeAll() }
+            realParent = Self.real(parent)
+            realCache[parent] = realParent
+        }
+        return (realParent as NSString).appendingPathComponent(ns.lastPathComponent)
+    }
+
+    private static func within(_ path: String, _ set: Set<String>) -> Bool {
+        var p = path
+        while !p.isEmpty, p != "/" {
+            if set.contains(p) { return true }
+            p = (p as NSString).deletingLastPathComponent
+        }
+        return false
+    }
 
     /// Om [path] er et prosjekt eller ligger inni et.
     func contains(_ path: String) -> Bool {
         if paths.isEmpty { return false }
-        var p = path
-        while !p.isEmpty, p != "/" {
-            if paths.contains(p) { return true }
-            p = (p as NSString).deletingLastPathComponent
-        }
-        return false
+        return Self.within(path, paths) || Self.within(realPath(path), realPaths)
+    }
+
+    /// Om [path] er selve prosjektmappen.
+    func isProject(_ path: String) -> Bool {
+        if paths.isEmpty { return false }
+        return paths.contains(path) || realPaths.contains(Self.real(path))
     }
 }
 
