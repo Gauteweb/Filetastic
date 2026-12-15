@@ -91,6 +91,7 @@ as a project.
 - **Open any folder in Claude Code** from the File menu or by right-clicking a folder or the
   background of the file list. Claude Code starts in Tabby if Tabby is installed, otherwise in
   Terminal.
+- **Open any folder in Visual Studio Code** by right-clicking it, when Visual Studio Code is installed.
 - **Open any folder in T3 Code (beta)** by right-clicking it, when T3 Code is installed. Filetastic
   starts T3 Code first if it is not running.
 

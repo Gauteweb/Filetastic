@@ -552,6 +552,7 @@ private struct SidebarRow: View {
         Button(L("menu_open_in_terminal")) { b.openInTerminal(place.url) }
         if b.tabbyApp != nil { Button(L("menu_open_in_tabby")) { b.openInTabby(place.url) } }
         if b.claudeCLI != nil { Button(L("menu_open_in_claude")) { b.openInClaude(place.url) } }
+        if b.vscodeApp != nil { Button(L("menu_open_in_vscode")) { b.openInVSCode(place.url) } }
         if b.t3App != nil { Button(L("menu_open_in_t3")) { b.openInT3(place.url) } }
         Button(L("menu_reveal_in_finder")) { NSWorkspace.shared.open(place.url) }
         Button(L("menu_copy_path")) {

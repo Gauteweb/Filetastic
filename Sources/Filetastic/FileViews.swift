@@ -549,6 +549,7 @@ private struct ItemMenu: View {
             Button(L("menu_open_in_terminal")) { b.openInTerminal(item.url) }
             if b.tabbyApp != nil { Button(L("menu_open_in_tabby")) { b.openInTabby(item.url) } }
             if b.claudeCLI != nil { Button(L("menu_open_in_claude")) { b.openInClaude(item.url) } }
+            if b.vscodeApp != nil { Button(L("menu_open_in_vscode")) { b.openInVSCode(item.url) } }
             if b.t3App != nil { Button(L("menu_open_in_t3")) { b.openInT3(item.url) } }
             Button(b.isFavourite(item.url) ? L("menu_remove_favourite") : L("menu_add_favourite")) { b.toggleFavourite(item.url) }
         }
@@ -590,6 +591,7 @@ private struct FolderMenu: View {
         Button(L("menu_open_in_terminal")) { b.openInTerminal(b.url) }
         if b.tabbyApp != nil { Button(L("menu_open_in_tabby")) { b.openInTabby(b.url) } }
         if b.claudeCLI != nil { Button(L("menu_open_in_claude")) { b.openInClaude(b.url) } }
+        if b.vscodeApp != nil { Button(L("menu_open_in_vscode")) { b.openInVSCode(b.url) } }
         if b.t3App != nil { Button(L("menu_open_in_t3")) { b.openInT3(b.url) } }
         Button(L("menu_reveal_in_finder")) { b.revealInFinder([]) }
         Divider()
