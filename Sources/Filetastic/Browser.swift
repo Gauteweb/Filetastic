@@ -57,12 +57,18 @@ final class Browser {
     private(set) var forwardStack: [URL] = []
     private(set) var freeSpace: Int64?
     private(set) var volumes: [Place] = Place.volumes()
-    /// Mappene Claude Code har vært brukt i (se [Place.claudeProjects]). Lastes på nytt når appen blir aktiv.
-    private var claudeProjectList: [Place] = []
-    /// Claude Code-prosjektene med egne navn og symboler.
-    var claudeProjects: [Place] { claudeProjectList.map { PlaceCustomizations.claude.apply($0) } }
-    /// Om sidepanelet viser Claude Code-prosjektene i stedet for favoritter og steder (bare når Claude Code er installert).
-    var sidebarShowsClaude: Bool { didSet { save(sidebarShowsClaude, "sidebar_shows_claude") } }
+    /// Mappene kodeagenten har vært brukt i (se [Agent.projects]). Lastes på nytt når appen blir aktiv
+    /// og når en annen agent velges.
+    private var agentProjectList: [Place] = []
+    /// Agenten [agentProjectList] hører til.
+    private var agentProjectOwner: Agent?
+    /// Prosjektene til kodeagenten som vises, med egne navn og symboler.
+    var agentProjects: [Place] {
+        guard let agent, agent == agentProjectOwner else { return [] }
+        return agentProjectList.map { agent.customizations.apply($0) }
+    }
+    /// Om sidepanelet viser prosjektene til kodeagenten i stedet for favoritter og steder (bare når en er installert).
+    var sidebarShowsAgent: Bool { didSet { save(sidebarShowsAgent, "sidebar_shows_claude") } }
 
     var selection: Set<String> = [] {
         didSet {
@@ -148,7 +154,7 @@ final class Browser {
         showHidden = d.bool(forKey: "show_hidden")
         viewMode = ViewMode(rawValue: d.string(forKey: "view_mode") ?? "") ?? .list
         showSidebar = d.object(forKey: "show_sidebar") as? Bool ?? true
-        sidebarShowsClaude = d.bool(forKey: "sidebar_shows_claude")
+        sidebarShowsAgent = d.bool(forKey: "sidebar_shows_claude")
 
         var first = FileManager.default.homeDirectoryForCurrentUser
         var isDir: ObjCBool = false
@@ -170,9 +176,14 @@ final class Browser {
         volumeObservers.append(NotificationCenter.default.addObserver(
             forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
         ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.reloadClaudeProjects() }
+            MainActor.assumeIsolated { self?.reloadAgentProjects() }
         })
-        reloadClaudeProjects()
+        volumeObservers.append(NotificationCenter.default.addObserver(
+            forName: AgentSettings.changed, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.reloadAgentProjects() }
+        })
+        reloadAgentProjects()
     }
 
     deinit {
@@ -182,14 +193,28 @@ final class Browser {
         }
     }
 
-    /// Leser listen over Claude Code-prosjekter på nytt i bakgrunnen.
-    func reloadClaudeProjects() {
+    /// Leser prosjektene til kodeagenten på nytt i bakgrunnen.
+    func reloadAgentProjects() {
+        guard let agent else {
+            agentProjectList = []
+            agentProjectOwner = nil
+            AgentFolders.shared.agent = nil
+            AgentFolders.shared.paths = []
+            return
+        }
         Task.detached(priority: .utility) {
-            let list = Place.claudeProjects()
+            let list = agent.projects()
             await MainActor.run { [weak self] in
-                if self?.claudeProjectList != list { self?.claudeProjectList = list }
+                // En annen agent kan ha blitt valgt mens listen ble lest
+                guard let self, self.agent == agent else { return }
+                if self.agentProjectList != list || self.agentProjectOwner != agent {
+                    self.agentProjectList = list
+                    self.agentProjectOwner = agent
+                }
                 let paths = Set(list.map(\.id))
-                if ClaudeFolders.shared.paths != paths { ClaudeFolders.shared.paths = paths }
+                let folders = AgentFolders.shared
+                if folders.agent != agent { folders.agent = agent }
+                if folders.paths != paths { folders.paths = paths }
             }
         }
     }
@@ -698,38 +723,26 @@ final class Browser {
         return p.terminationStatus == 0
     }
 
-    /// Claude Code-kommandoen, om den er installert. Apper startet fra Finder får ikke brukerens PATH,
-    /// så vi ser etter de vanlige installasjonsstedene.
-    var claudeCLI: String? { Self.claudeCLIPath }
+    /// Kodeagenten som vises (valgt i Innstillinger), om en er installert.
+    var agent: Agent? { AgentSettings.shared.active }
 
-    static var claudeCLIPath: String? {
-        let home = FileManager.default.homeDirectoryForCurrentUser.path
-        return [
-            "\(home)/.local/bin/claude",
-            "\(home)/.claude/local/claude",
-            "/opt/homebrew/bin/claude",
-            "/usr/local/bin/claude",
-            "\(home)/.npm-global/bin/claude",
-        ].first { FileManager.default.isExecutableFile(atPath: $0) }
-    }
-
-    /// Starter Claude Code i [folder]: i en ny Tabby-fane om Tabby er installert, ellers i et nytt Terminal-vindu.
-    /// Vi lager et lite .command-skript som terminalen kjører (Terminal krever da ingen automasjonstillatelse, og Tabby
-    /// kjører .command-filer gitt på kommandolinjen uten å spørre). Skriptet sletter seg selv, og når Claude avsluttes
-    /// står skallet igjen i mappen.
-    /// ⌥⌘K: åpner Claude Code i den valgte mappen, ellers i mappen man står i
+    /// ⌥⌘K: åpner kodeagenten i den valgte mappen, ellers i mappen man står i
     /// (i to trær: det aktive treets valgte mappe, ellers roten).
-    func openClaudeHere() {
+    func openAgentHere() {
         let items = commandItems
         if items.count == 1, items[0].isFolder {
-            openInClaude(items[0].url)
+            openInAgent(items[0].url)
         } else {
-            openInClaude(dualTree ? dual.active.root : url)
+            openInAgent(dualTree ? dual.active.root : url)
         }
     }
 
-    func openInClaude(_ folder: URL) {
-        guard let claude = claudeCLI else { return }
+    /// Starter kodeagenten i [folder]: i en ny Tabby-fane om Tabby er installert, ellers i et nytt Terminal-vindu.
+    /// Vi lager et lite .command-skript som terminalen kjører (Terminal krever da ingen automasjonstillatelse, og Tabby
+    /// kjører .command-filer gitt på kommandolinjen uten å spørre). Skriptet sletter seg selv, og når agenten avsluttes
+    /// står skallet igjen i mappen.
+    func openInAgent(_ folder: URL) {
+        guard let agent, let cli = agent.cliPath else { return }
         let tabby = tabbyApp
         let terminal = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.Terminal")
         guard tabby != nil || terminal != nil else { return }
@@ -739,11 +752,11 @@ final class Browser {
         rm -f -- "$0"
         cd \(quote(folder.path)) || exit 1
         clear
-        \(quote(claude))
+        \(quote(cli))
         exec "${SHELL:-/bin/zsh}" -l
 
         """
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent("filetastic-claude-\(UUID().uuidString).command")
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("filetastic-\(agent.rawValue)-\(UUID().uuidString).command")
         do {
             try script.write(to: file, atomically: true, encoding: .utf8)
             try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: file.path)
@@ -1083,13 +1096,15 @@ final class Favourites {
     }
 }
 
-/// Egne navn (alias) og symboler for steder i sidepanelet, etter sti. Favorittene og Claude Code-prosjektene
-/// har hvert sitt sett, så de kan tilpasses hver for seg. Aliaset endrer bare navnet i sidepanelet, ikke mappen på disken.
+/// Egne navn (alias) og symboler for steder i sidepanelet, etter sti. Favorittene og prosjektene til hver
+/// kodeagent har hvert sitt sett, så de kan tilpasses hver for seg. Aliaset endrer bare navnet i sidepanelet, ikke mappen på disken.
 /// Felles for alle vinduene.
 @MainActor @Observable
 final class PlaceCustomizations {
     static let favourites = PlaceCustomizations(key: "favourite")
     static let claude = PlaceCustomizations(key: "claude_project")
+    static let codex = PlaceCustomizations(key: "codex_project")
+    static let vibe = PlaceCustomizations(key: "vibe_project")
 
     @ObservationIgnored private let key: String
     private(set) var names: [String: String] { didSet { UserDefaults.standard.set(names, forKey: key + "_names") } }

@@ -165,8 +165,8 @@ struct AppCommands: Commands {
             if NSWorkspace.shared.urlForApplication(withBundleIdentifier: "org.tabby") != nil {
                 Button(L("menu_open_in_tabby")) { run { $0.openInTabby($0.url) } }
             }
-            if Browser.claudeCLIPath != nil {
-                Button(L("menu_open_in_claude")) { run(dual: true) { $0.openClaudeHere() } }
+            if let agent = AgentSettings.shared.active {
+                Button(L("menu_open_in_agent", agent.name)) { run(dual: true) { $0.openAgentHere() } }
                     .keyboardShortcut("k", modifiers: [.command, .option])
             }
             Divider()
@@ -216,7 +216,6 @@ struct AppCommands: Commands {
             Divider()
             Button(L("menu_filter")) { run { $0.focusFilter() } }
                 .keyboardShortcut("f")
-            Button(L("menu_theme")) { run(dual: true) { $0.ui.present(ThemePickerDialog()) } }
             Divider()
         }
         CommandMenu(L("menu_go")) {
@@ -253,6 +252,10 @@ struct AppCommands: Commands {
         }
         CommandGroup(replacing: .appInfo) {
             Button(L("menu_about")) { Browser.active?.ui.present(AboutDialog()) }
+        }
+        CommandGroup(replacing: .appSettings) {
+            Button(L("menu_settings")) { run(dual: true) { $0.ui.present(SettingsDialog()) } }
+                .keyboardShortcut(",")
         }
     }
 }
@@ -409,7 +412,7 @@ private struct WindowConfigurator: NSViewRepresentable {
 
     #if DEBUG
     /// Bare for utvikling: FILETASTIC_SNAPSHOT=fil.png lagrer et bilde av vinduet etter oppstart
-    /// (FILETASTIC_GO=sti, FILETASTIC_THEME=tema, FILETASTIC_GRID=1, FILETASTIC_DUAL=1 og FILETASTIC_SIDEBAR=claude|nav velger hva som vises;
+    /// (FILETASTIC_GO=sti, FILETASTIC_THEME=tema, FILETASTIC_GRID=1, FILETASTIC_DUAL=1, FILETASTIC_SIDEBAR=agent|nav og FILETASTIC_AGENT=claude|codex|vibe velger hva som vises;
     /// FILETASTIC_DUAL_LEFT og _RIGHT=«rot|utfoldede mapper|valgte», kommaseparert, styrer de to trærne).
     private func debugSnapshot(_ w: NSWindow, _ b: Browser) {
         let env = ProcessInfo.processInfo.environment
@@ -419,14 +422,15 @@ private struct WindowConfigurator: NSViewRepresentable {
         if env["FILETASTIC_GRID"] != nil { b.viewMode = .grid }
         if env["FILETASTIC_HIDDEN"] != nil { b.showHidden = true }
         if env["FILETASTIC_DUAL"] != nil { b.dualTree = true }
-        if let v = env["FILETASTIC_SIDEBAR"] { b.sidebarShowsClaude = v == "claude" }
+        if let v = env["FILETASTIC_AGENT"], let a = Agent(rawValue: v) { AgentSettings.shared.preferred = a }
+        if let v = env["FILETASTIC_SIDEBAR"] { b.sidebarShowsAgent = v != "nav" }
         if let s = env["FILETASTIC_DUAL_LEFT"] { b.dual.left.debugShow(s) }
         if let s = env["FILETASTIC_DUAL_RIGHT"] { b.dual.right.debugShow(s) }
         DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) {
             if env["FILETASTIC_SELECT"] != nil { b.moveSelection(2, extend: false) }
-            if env["FILETASTIC_DIALOG"] == "theme" { b.ui.present(ThemePickerDialog()) }
             if env["FILETASTIC_DIALOG"] == "info", let i = b.visible.first { b.presentInfo(i) }
             if env["FILETASTIC_DIALOG"] == "usage" { b.ui.present(DiskUsageDialog()) }
+            if env["FILETASTIC_DIALOG"] == "settings" { b.ui.present(SettingsDialog()) }
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
                 // FILETASTIC_SCALE=2 gir skarpe bilder også på en skjerm som ikke er Retina
                 let scale = CGFloat(Double(env["FILETASTIC_SCALE"] ?? "") ?? 0)

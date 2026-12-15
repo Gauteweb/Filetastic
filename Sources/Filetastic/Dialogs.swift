@@ -81,10 +81,12 @@ struct PDialog<Content: View>: View {
 
 // MARK: - Tema
 
-/// Velg fargetema (de samme fem som i FediMactastic). Temaet tas i bruk med en gang og huskes.
-struct ThemePickerDialog: View {
+/// Velg fargetema (de samme fem som i FediMactastic), bakgrunnsbilde og tekststørrelse. Kolonnen til høyre
+/// i Innstillinger. Endringene tas i bruk med en gang og huskes.
+struct ThemeSettings: View {
     var body: some View {
-        PDialog(L("theme_title"), buttons: [.close()]) {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(L("theme_title")).bold().foregroundStyle(PT.text)
             VStack(spacing: 8) {
                 ForEach(AppTheme.allCases) { theme in
                     let active = theme == ThemeManager.shared.theme
@@ -284,10 +286,10 @@ extension Browser {
         ui.present(FileInfoDialog(item: item))
     }
 
-    /// Gi et sted i sidepanelet eget navn og symbol, i favorittenes eller Claude Code-prosjektenes sett.
-    func presentCustomizePlace(_ place: Place, claude: Bool) {
-        ui.present(PlaceDialog(place: place, store: claude ? .claude : .favourites,
-                               title: L(claude ? "claude_project_title" : "favourite_title")))
+    /// Gi et sted i sidepanelet eget navn og symbol, i favorittenes sett eller i settet til [agent] sine prosjekter.
+    func presentCustomizePlace(_ place: Place, agent: Agent?) {
+        ui.present(PlaceDialog(place: place, store: agent?.customizations ?? .favourites,
+                               title: L(agent != nil ? "agent_project_title" : "favourite_title")))
     }
 }
 
@@ -526,7 +528,7 @@ struct ShortcutsDialog: View {
                 ("⌥⌘C", L("menu_copy_path")),
                 ("⇧⌘R", L("menu_reveal_in_finder")),
                 ("⌥⌘T", L("menu_open_in_terminal")),
-                ("⌥⌘K", L("sc_open_claude")),
+                ("⌥⌘K", L("sc_open_agent", AgentSettings.shared.active?.name ?? L("agent_generic"))),
                 ("⌘⌫ / ⌦", L("menu_trash")),
                 ("⇧⌦", L("sc_delete_forever")),
                 ("⇧⌘⌫", L("menu_empty_trash")),

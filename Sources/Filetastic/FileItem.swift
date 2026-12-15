@@ -129,44 +129,6 @@ struct Place: Identifiable, Hashable {
         return Place(url: url, name: L("place_trash"), icon: "trash")
     }
 
-    /// Mappene Claude Code har vært brukt i, sist brukte først. Claude Code fører listen i `~/.claude.json`
-    /// («projects»), og øktene ligger i `~/.claude/projects/<sti med - for tegn som ikke er bokstaver/tall>`;
-    /// endringstiden på den mappen sier når prosjektet sist ble brukt. Hjemmemappen og mapper som ikke finnes, tas ikke med.
-    /// Leser filer, så kall den utenfor hovedtråden.
-    nonisolated static func claudeProjects() -> [Place] {
-        let fm = FileManager.default
-        let home = fm.homeDirectoryForCurrentUser
-        let config = home.appendingPathComponent(".claude.json")
-        guard let data = try? Data(contentsOf: config),
-              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let projects = json["projects"] as? [String: Any]
-        else { return [] }
-        let sessions = home.appendingPathComponent(".claude/projects")
-        let homePath = home.standardizedFileURL.path
-        var found: [(url: URL, used: Date)] = []
-        for path in projects.keys {
-            let url = URL(fileURLWithPath: path).standardizedFileURL
-            var isDir: ObjCBool = false
-            guard url.path != homePath, url.path != "/",
-                  fm.fileExists(atPath: url.path, isDirectory: &isDir), isDir.boolValue
-            else { continue }
-            let key = String(url.path.map { $0.isASCII && ($0.isLetter || $0.isNumber) ? $0 : "-" })
-            let used = (try? fm.attributesOfItem(atPath: sessions.appendingPathComponent(key).path)[.modificationDate] as? Date)
-                ?? .distantPast
-            found.append((url, used))
-        }
-        found.sort { $0.used != $1.used ? $0.used > $1.used : $0.url.path < $1.url.path }
-        // Mapper med samme navn får navnet på mappen over i parentes.
-        let names = found.map { fm.displayName(atPath: $0.url.path) }
-        return found.enumerated().map { i, p in
-            var name = names[i]
-            if names.filter({ $0 == name }).count > 1 {
-                name += " (\(fm.displayName(atPath: p.url.deletingLastPathComponent().path)))"
-            }
-            return Place(url: p.url, name: name, icon: "sparkle")
-        }
-    }
-
     /// Diskene som er koblet til (oppstartsdisken først).
     static func volumes() -> [Place] {
         let keys: [URLResourceKey] = [.volumeLocalizedNameKey, .volumeIsEjectableKey, .volumeIsRemovableKey, .volumeIsBrowsableKey, .volumeIsLocalKey]
@@ -272,13 +234,14 @@ enum IconCache {
         return c
     }()
 
-    /// Ikonet til filen. Mapper i Claude Code-prosjekter (prosjektmappen og alle mappene under den,
-    /// se [ClaudeFolders]) blir oransje når [folder] er sann.
+    /// Ikonet til filen. Mapper i prosjektene til kodeagenten (prosjektmappen og alle mappene under den,
+    /// se [AgentFolders]) får agentens farge når [folder] er sann.
     static func icon(_ path: String, folder: Bool = false) -> NSImage {
-        if folder && ClaudeFolders.shared.contains(path) {
-            if let i = tinted.object(forKey: path as NSString) { return i }
-            let i = tint(plainIcon(path), ClaudeFolders.color)
-            tinted.setObject(i, forKey: path as NSString)
+        if folder, let agent = AgentFolders.shared.agent, AgentFolders.shared.contains(path) {
+            let key = "\(agent.rawValue)|\(path)" as NSString
+            if let i = tinted.object(forKey: key) { return i }
+            let i = tint(plainIcon(path), agent.color)
+            tinted.setObject(i, forKey: key)
             return i
         }
         return plainIcon(path)
@@ -307,13 +270,14 @@ enum IconCache {
     }
 }
 
-/// Mappene som er Claude Code-prosjekter, så de og mappene under dem kan vises med oransje mappeikon.
-/// Oppdateres av [Browser.reloadClaudeProjects]; visninger som leser [paths] tegnes på nytt når listen endres.
+/// Mappene som er prosjekter for kodeagenten som vises, så de og mappene under dem kan vises med mappeikon
+/// i agentens farge. Oppdateres av [Browser.reloadAgentProjects]; visninger som leser [paths] tegnes på nytt
+/// når listen endres.
 @MainActor @Observable
-final class ClaudeFolders {
-    static let shared = ClaudeFolders()
-    /// Omtrent fargen i Claude-logoen.
-    static let color = NSColor(srgbRed: 0xD9 / 255, green: 0x77 / 255, blue: 0x57 / 255, alpha: 1)
+final class AgentFolders {
+    static let shared = AgentFolders()
+    /// Agenten prosjektene hører til.
+    var agent: Agent?
     var paths: Set<String> = [] {
         didSet {
             realPaths = Set(paths.map(Self.real))

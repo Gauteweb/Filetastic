@@ -12,8 +12,8 @@ struct ContentArea: View {
             if !b.filterText.isEmpty {
                 SearchScopeBar()
                 PDivider(color: PT.border.opacity(0.5))
-            } else if b.claudeCLI != nil || b.vscodeApp != nil,
-                      ClaudeFolders.shared.isProject(b.url.standardizedFileURL.path) {
+            } else if b.agent != nil || b.vscodeApp != nil,
+                      AgentFolders.shared.isProject(b.url.standardizedFileURL.path) {
                 ProjectBar()
                 PDivider(color: PT.border.opacity(0.5))
             }
@@ -167,8 +167,8 @@ private struct SearchScopeBar: View {
     }
 }
 
-/// Linjen over fillisten i en Claude Code-prosjektmappe (ikke undermappene): knapper som åpner mappen
-/// i Claude Code, Visual Studio Code og T3 Code. Hver knapp vises bare når programmet er installert.
+/// Linjen over fillisten i en prosjektmappe for kodeagenten (ikke undermappene): knapper som åpner mappen
+/// i kodeagenten (Claude Code, Codex eller Mistral Vibe, valgt i Innstillinger), Visual Studio Code og T3 Code. Hver knapp vises bare når programmet er installert.
 private struct ProjectBar: View {
     @Environment(Browser.self) private var b
 
@@ -181,10 +181,10 @@ private struct ProjectBar: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            if b.claudeCLI != nil {
-                ProjectButton(text: L("menu_open_in_claude") + "  ⌥⌘K", icon: "sparkle",
-                              background: Color(nsColor: ClaudeFolders.color), foreground: .white) {
-                    b.openInClaude(b.url)
+            if let agent = b.agent {
+                ProjectButton(text: L("menu_open_in_agent", agent.name) + "  ⌥⌘K", icon: agent.icon,
+                              background: Color(nsColor: agent.color), foreground: .white) {
+                    b.openInAgent(b.url)
                 }
             }
             if b.vscodeApp != nil {
@@ -501,8 +501,9 @@ struct FileIcon: View {
     @ViewState private var thumb: NSImage?
 
     var body: some View {
-        // Leser listen så ikonet tegnes på nytt når en mappe blir (eller slutter å være) et Claude Code-prosjekt
-        let _ = item.isFolder && ClaudeFolders.shared.paths.isEmpty
+        // Leser listen og agenten så ikonet tegnes på nytt når en mappe blir (eller slutter å være) et prosjekt,
+        // eller når en annen agent (med en annen farge) velges
+        let _ = item.isFolder && AgentFolders.shared.paths.isEmpty && AgentFolders.shared.agent == nil
         Image(nsImage: thumb ?? IconCache.icon(item.path, folder: item.isFolder))
             .resizable()
             .interpolation(.high)
@@ -548,7 +549,7 @@ private struct ItemMenu: View {
         if item.isFolder {
             Button(L("menu_open_in_terminal")) { b.openInTerminal(item.url) }
             if b.tabbyApp != nil { Button(L("menu_open_in_tabby")) { b.openInTabby(item.url) } }
-            if b.claudeCLI != nil { Button(L("menu_open_in_claude")) { b.openInClaude(item.url) } }
+            if let agent = b.agent { Button(L("menu_open_in_agent", agent.name)) { b.openInAgent(item.url) } }
             if b.vscodeApp != nil { Button(L("menu_open_in_vscode")) { b.openInVSCode(item.url) } }
             if b.t3App != nil { Button(L("menu_open_in_t3")) { b.openInT3(item.url) } }
             Button(b.isFavourite(item.url) ? L("menu_remove_favourite") : L("menu_add_favourite")) { b.toggleFavourite(item.url) }
@@ -590,7 +591,7 @@ private struct FolderMenu: View {
         Button(L("menu_copy_path")) { b.copyPaths([]) }
         Button(L("menu_open_in_terminal")) { b.openInTerminal(b.url) }
         if b.tabbyApp != nil { Button(L("menu_open_in_tabby")) { b.openInTabby(b.url) } }
-        if b.claudeCLI != nil { Button(L("menu_open_in_claude")) { b.openInClaude(b.url) } }
+        if let agent = b.agent { Button(L("menu_open_in_agent", agent.name)) { b.openInAgent(b.url) } }
         if b.vscodeApp != nil { Button(L("menu_open_in_vscode")) { b.openInVSCode(b.url) } }
         if b.t3App != nil { Button(L("menu_open_in_t3")) { b.openInT3(b.url) } }
         Button(L("menu_reveal_in_finder")) { b.revealInFinder([]) }

@@ -511,9 +511,9 @@ private struct TreePaneView: View {
                         Button(p.name) { pane.setRoot(p.url) }
                     }
                 }
-                if b.claudeCLI != nil && !b.claudeProjects.isEmpty {
-                    Section(L("sidebar_claude")) {
-                        ForEach(b.claudeProjects) { p in
+                if let agent = b.agent, !b.agentProjects.isEmpty {
+                    Section(agent.name) {
+                        ForEach(b.agentProjects) { p in
                             Button(p.name) { pane.setRoot(p.url) }
                         }
                     }
@@ -718,7 +718,7 @@ private struct TreeRow: View {
             Button(pane.isExpanded(item) ? L("dual_collapse") : L("dual_expand")) { pane.toggle(item) }
             Button(L("dual_set_root")) { pane.setRoot(item.url) }
             Button(L("dual_open_other")) { d.other(pane).setRoot(item.url) }
-            if b.claudeCLI != nil { Button(L("menu_open_in_claude")) { b.openInClaude(item.url) } }
+            if let agent = b.agent { Button(L("menu_open_in_agent", agent.name)) { b.openInAgent(item.url) } }
             if b.vscodeApp != nil { Button(L("menu_open_in_vscode")) { b.openInVSCode(item.url) } }
             if b.t3App != nil { Button(L("menu_open_in_t3")) { b.openInT3(item.url) } }
         } else {

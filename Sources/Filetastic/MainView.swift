@@ -80,11 +80,11 @@ private struct TopBar: View {
                 ) {
                     b.showHidden.toggle()
                 }
-                TopIconButton(icon: "paintpalette.fill", help: L("theme_button")) {
-                    b.ui.present(ThemePickerDialog())
-                }
-                TopIconButton(icon: "questionmark", help: L("menu_shortcuts") + " (⌘?)") {
+                TopIconButton(icon: "questionmark.circle", help: L("menu_shortcuts") + " (⌘?)") {
                     b.ui.present(ShortcutsDialog())
+                }
+                TopIconButton(icon: "gearshape.fill", help: L("settings_title") + " (⌘,)") {
+                    b.ui.present(SettingsDialog())
                 }
             }
             .padding(.horizontal, 8)
@@ -350,21 +350,21 @@ private struct Sidebar: View {
     @Environment(Browser.self) private var b
     @FocusState private var focused: Bool
     @FocusState private var searchFocused: Bool
-    /// Søket i Claude Code-prosjektene.
+    /// Søket i prosjektene til kodeagenten.
     @ViewState private var search = ""
 
     var body: some View {
         VStack(spacing: 0) {
-            if b.claudeCLI != nil {
+            if let agent = b.agent {
                 HStack(spacing: 6) {
-                    tab(L("sidebar_tab_navigation"), active: !b.sidebarShowsClaude) { b.sidebarShowsClaude = false }
-                    tab(L("sidebar_claude"), active: b.sidebarShowsClaude) { b.sidebarShowsClaude = true }
+                    tab(L("sidebar_tab_navigation"), active: !b.sidebarShowsAgent) { b.sidebarShowsAgent = false }
+                    tab(agent.name, active: b.sidebarShowsAgent) { b.sidebarShowsAgent = true }
                 }
                 .padding([.horizontal, .top], 8)
             }
-            if showsClaude && !b.claudeProjects.isEmpty {
-                PField(placeholder: L("sidebar_claude_search"), text: $search, icon: "magnifyingglass", onSubmit: {
-                    if let first = claudeMatches.first {
+            if showsAgent && !b.agentProjects.isEmpty {
+                PField(placeholder: L("sidebar_agent_search"), text: $search, icon: "magnifyingglass", onSubmit: {
+                    if let first = agentMatches.first {
                         b.go(first.url)
                         b.requestListFocus()
                     }
@@ -376,20 +376,20 @@ private struct Sidebar: View {
             }
             ScrollView {
                 VStack(alignment: .leading, spacing: 2) {
-                    if showsClaude {
-                        if b.claudeProjects.isEmpty {
-                            Text(L("sidebar_claude_empty"))
+                    if let agent = b.agent, showsAgent {
+                        if b.agentProjects.isEmpty {
+                            Text(L("sidebar_agent_empty", agent.name))
                                 .font(.system(size: 12))
                                 .foregroundStyle(PT.muted)
                                 .padding(.horizontal, 8)
                         }
-                        if !b.claudeProjects.isEmpty && claudeMatches.isEmpty {
-                            Text(L("sidebar_claude_no_match"))
+                        if !b.agentProjects.isEmpty && agentMatches.isEmpty {
+                            Text(L("sidebar_agent_no_match"))
                                 .font(.system(size: 12))
                                 .foregroundStyle(PT.muted)
                                 .padding(.horizontal, 8)
                         }
-                        ForEach(claudeMatches) { SidebarRow(place: $0, customizable: .claude) }
+                        ForEach(agentMatches) { SidebarRow(place: $0, customizable: .agent(agent)) }
                     } else {
                         header(L("sidebar_favourites"))
                         ForEach(b.favourites) { SidebarRow(place: $0, customizable: .favourites) }
@@ -423,14 +423,14 @@ private struct Sidebar: View {
 
     /// Stedene i den rekkefølgen de står, papirkurven nederst.
     private var places: [Place] {
-        (showsClaude ? claudeMatches : b.favourites + b.volumes) + [.trash]
+        (showsAgent ? agentMatches : b.favourites + b.volumes) + [.trash]
     }
 
-    /// Claude Code-prosjektene som passer søket (navnet, aliaset eller mappenavnet).
-    private var claudeMatches: [Place] {
+    /// Prosjektene til kodeagenten som passer søket (navnet, aliaset eller mappenavnet).
+    private var agentMatches: [Place] {
         let q = search.trimmingCharacters(in: .whitespaces)
-        guard !q.isEmpty else { return b.claudeProjects }
-        return b.claudeProjects.filter { p in
+        guard !q.isEmpty else { return b.agentProjects }
+        return b.agentProjects.filter { p in
             p.name.localizedStandardContains(q) || (p.standardName ?? "").localizedStandardContains(q)
         }
     }
@@ -457,10 +457,10 @@ private struct Sidebar: View {
         }
     }
 
-    /// Claude Code-fanen vises bare når Claude Code er installert.
-    private var showsClaude: Bool { b.sidebarShowsClaude && b.claudeCLI != nil }
+    /// Fanen for kodeagenten vises bare når en er installert.
+    private var showsAgent: Bool { b.sidebarShowsAgent && b.agent != nil }
 
-    /// En av de to fanene øverst i sidepanelet («Navigasjon» og «Claude Code»).
+    /// En av de to fanene øverst i sidepanelet («Navigasjon» og kodeagenten, som «Claude Code»).
     private func tab(_ text: String, active: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(text)
@@ -490,9 +490,9 @@ private struct SidebarRow: View {
     let place: Place
     /// Papirkurven: slipp flytter til papirkurven, og menyen har bare det som gir mening der.
     var isTrash = false
-    /// Raden står under Favoritter eller Claude Code-prosjektene: menyen kan gi den eget navn og symbol.
+    /// Raden står under Favoritter eller prosjektene til en kodeagent: menyen kan gi den eget navn og symbol.
     var customizable: Customizable? = nil
-    enum Customizable { case favourites, claude }
+    enum Customizable { case favourites, agent(Agent) }
     @Environment(Browser.self) private var b
     @ViewState private var hover = false
     @ViewState private var dropTarget = false
@@ -546,12 +546,18 @@ private struct SidebarRow: View {
     @ViewBuilder private var menu: some View {
         Button(b.isFavourite(place.url) ? L("menu_remove_favourite") : L("menu_add_favourite")) { b.toggleFavourite(place.url) }
         if let customizable {
-            Button(L("menu_customize_favourite")) { b.presentCustomizePlace(place, claude: customizable == .claude) }
+            Button(L("menu_customize_favourite")) {
+                if case .agent(let agent) = customizable {
+                    b.presentCustomizePlace(place, agent: agent)
+                } else {
+                    b.presentCustomizePlace(place, agent: nil)
+                }
+            }
         }
         Divider()
         Button(L("menu_open_in_terminal")) { b.openInTerminal(place.url) }
         if b.tabbyApp != nil { Button(L("menu_open_in_tabby")) { b.openInTabby(place.url) } }
-        if b.claudeCLI != nil { Button(L("menu_open_in_claude")) { b.openInClaude(place.url) } }
+        if let agent = b.agent { Button(L("menu_open_in_agent", agent.name)) { b.openInAgent(place.url) } }
         if b.vscodeApp != nil { Button(L("menu_open_in_vscode")) { b.openInVSCode(place.url) } }
         if b.t3App != nil { Button(L("menu_open_in_t3")) { b.openInT3(place.url) } }
         Button(L("menu_reveal_in_finder")) { NSWorkspace.shared.open(place.url) }

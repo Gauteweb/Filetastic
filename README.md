@@ -1,9 +1,9 @@
 # Filetastic
 
 A file explorer for macOS with a browser-style address bar and a single button for showing hidden
-files. If you work with Claude Code, Filetastic has features you won't find in Finder: it lists your
-Claude Code projects, marks every folder in them in orange, and opens a project in Claude Code or
-Visual Studio Code with one click (see [Claude Code](#claude-code)).
+files. If you work with Claude Code, Codex or Mistral Vibe, Filetastic has features you won't find in
+Finder: it lists your projects, marks every folder in them in the agent's colour, and opens a project
+in the agent or in Visual Studio Code with one click (see [Coding agents](#coding-agents)).
 
 Five colour themes (green by default) with sharp corners and thin borders, and an optional veiled
 background image. The interface is in Norwegian (Bokmål) when macOS uses Norwegian, and in English
@@ -56,7 +56,7 @@ this.
   F5 copies and F6 moves to the other tree, and buttons show the same folder on both sides
 - ⇥ and ⇧⇥ move between the address bar, the sidebar and the file list (or the two trees)
 - ↩ opens the selected folder or file, ⌘↩ renames
-- Open Claude Code in any folder with ⌥⌘K
+- Open Claude Code, Codex or Mistral Vibe in any folder with ⌥⌘K
 - See which folders take up the most space in a pie chart
 - All keyboard shortcuts behind the ? button (⌘?)
 - List or icon view, with folders first
@@ -67,30 +67,45 @@ this.
 - Undo with ⌘Z
 - Open a folder in Terminal or [Tabby](https://tabby.sh)
 - Five colour themes and adjustable text size
-- Claude Code projects, orange project folders and one-click buttons (see [Claude Code](#claude-code))
+- Projects of your coding agent, coloured project folders and one-click buttons (see [Coding agents](#coding-agents))
 
-## Claude Code
+## Coding agents
 
-When [Claude Code](https://claude.com/claude-code) is installed, Filetastic helps you find and open
-your projects. A *project* is a folder Claude Code has been used in: Filetastic reads the list from
-`~/.claude.json` and updates it each time you switch back to the app. Your home folder is not counted
-as a project.
+Filetastic helps you find and open your projects in one of three coding agents:
+[Claude Code](https://claude.com/claude-code), [Codex](https://github.com/openai/codex) and
+[Mistral Vibe](https://github.com/mistralai/mistral-vibe). To keep the interface tidy, it shows one
+agent at a time: choose which in **Settings** (⌘,). Claude Code is the default; agents that are not
+installed can't be chosen, and if the one you chose is missing, Filetastic uses the first one that is
+installed.
+
+> **Note:** Codex support has not been tested with a real Codex installation yet, only with session
+> files in the format Codex is documented to use. Claude Code and Mistral Vibe have been tested.
+
+A *project* is a folder the agent has been used in. Filetastic updates the list each time you switch
+back to the app, and your home folder is not counted as a project:
+
+| Agent | Where the projects come from | Folder colour |
+|---|---|---|
+| Claude Code | `~/.claude.json` and the sessions in `~/.claude/projects` | orange |
+| Codex | the sessions in `~/.codex/sessions` and the trusted projects in `~/.codex/config.toml` | blue |
+| Mistral Vibe | the sessions in `~/.vibe/logs/session` and `~/.vibe/trusted_folders.toml` | red-orange |
+
+Below, *the agent* means the one chosen in Settings.
 
 - **Projects in the sidebar.** Two tabs sit at the top of the sidebar: *Navigation* (favourites and
-  disks) and *Claude Code*, which lists your projects, most recently used first. The search field
-  above the list filters the projects by name. Right-click a project to open it in Claude Code,
+  disks) and one named after the agent, which lists your projects, most recently used first. The search
+  field above the list filters the projects by name. Right-click a project to open it in the agent,
   Terminal or Finder, or to give it your own name and symbol (only shown in the sidebar; the folder
   keeps its name). With two trees side by side (⌘3), the projects are also in the location menu of
   each tree.
-- **Orange folders.** Project folders and every folder below them have orange folder icons, like the
-  Claude logo, so you can see at a glance what belongs to a project.
+- **Coloured folders.** Project folders and every folder below them get folder icons in the agent's
+  colour, so you can see at a glance what belongs to a project.
 - **Buttons in the project folder.** In a project folder (not in the folders below it), buttons above
-  the file list open the folder in Claude Code, in Visual Studio Code or in
+  the file list open the folder in the agent, in Visual Studio Code or in
   [T3 Code](https://github.com/pingdotgg/t3code) (beta). Each button only shows when the app is
   installed.
-- **Open any folder in Claude Code** from the File menu or by right-clicking a folder or the
-  background of the file list. Claude Code starts in Tabby if Tabby is installed, otherwise in
-  Terminal.
+- **Open any folder in the agent** with ⌥⌘K, from the File menu or by right-clicking a folder or the
+  background of the file list. The agent starts in Tabby if Tabby is installed, otherwise in Terminal.
 - **Open any folder in Visual Studio Code** by right-clicking it, when Visual Studio Code is installed.
 - **Open any folder in T3 Code (beta)** by right-clicking it, when T3 Code is installed. Filetastic
   starts T3 Code first if it is not running.
