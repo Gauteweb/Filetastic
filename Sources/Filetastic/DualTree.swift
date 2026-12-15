@@ -719,6 +719,7 @@ private struct TreeRow: View {
             Button(L("dual_set_root")) { pane.setRoot(item.url) }
             Button(L("dual_open_other")) { d.other(pane).setRoot(item.url) }
             if b.claudeCLI != nil { Button(L("menu_open_in_claude")) { b.openInClaude(item.url) } }
+            if b.t3App != nil { Button(L("menu_open_in_t3")) { b.openInT3(item.url) } }
         } else {
             Button(L("menu_open")) { NSWorkspace.shared.open(item.url) }
         }

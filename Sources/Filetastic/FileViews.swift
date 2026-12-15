@@ -168,13 +168,16 @@ private struct SearchScopeBar: View {
 }
 
 /// Linjen over fillisten i en Claude Code-prosjektmappe (ikke undermappene): knapper som åpner mappen
-/// i Claude Code og Visual Studio Code. Hver knapp vises bare når programmet er installert.
+/// i Claude Code, Visual Studio Code og T3 Code. Hver knapp vises bare når programmet er installert.
 private struct ProjectBar: View {
     @Environment(Browser.self) private var b
 
     /// Lyseblå, med mørk tekst så den er lett å lese.
     private static let vscodeBlue = Color(.sRGB, red: 0x8C / 255, green: 0xCB / 255, blue: 0xF7 / 255)
     private static let vscodeText = Color(.sRGB, red: 0x0B / 255, green: 0x25 / 255, blue: 0x40 / 255)
+    /// Mørkegrå med lysegrå kant.
+    private static let t3Gray = Color(white: 0.17)
+    private static let t3Border = Color(white: 0.72)
 
     var body: some View {
         HStack(spacing: 8) {
@@ -190,6 +193,12 @@ private struct ProjectBar: View {
                     b.openInVSCode(b.url)
                 }
             }
+            if b.t3App != nil {
+                ProjectButton(text: L("menu_open_in_t3"), icon: "bubble.left.and.bubble.right.fill",
+                              background: Self.t3Gray, foreground: .white, border: Self.t3Border) {
+                    b.openInT3(b.url)
+                }
+            }
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 8)
@@ -203,6 +212,7 @@ private struct ProjectButton: View {
     let icon: String
     let background: Color
     let foreground: Color
+    var border: Color? = nil
     let action: () -> Void
     @ViewState private var hover = false
 
@@ -216,6 +226,7 @@ private struct ProjectButton: View {
             .padding(.horizontal, 10)
             .frame(height: 24)
             .background(background.opacity(hover ? 0.85 : 1))
+            .overlay { if let border { Rectangle().strokeBorder(border, lineWidth: 0.5) } }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -538,6 +549,7 @@ private struct ItemMenu: View {
             Button(L("menu_open_in_terminal")) { b.openInTerminal(item.url) }
             if b.tabbyApp != nil { Button(L("menu_open_in_tabby")) { b.openInTabby(item.url) } }
             if b.claudeCLI != nil { Button(L("menu_open_in_claude")) { b.openInClaude(item.url) } }
+            if b.t3App != nil { Button(L("menu_open_in_t3")) { b.openInT3(item.url) } }
             Button(b.isFavourite(item.url) ? L("menu_remove_favourite") : L("menu_add_favourite")) { b.toggleFavourite(item.url) }
         }
         Divider()
@@ -578,6 +590,7 @@ private struct FolderMenu: View {
         Button(L("menu_open_in_terminal")) { b.openInTerminal(b.url) }
         if b.tabbyApp != nil { Button(L("menu_open_in_tabby")) { b.openInTabby(b.url) } }
         if b.claudeCLI != nil { Button(L("menu_open_in_claude")) { b.openInClaude(b.url) } }
+        if b.t3App != nil { Button(L("menu_open_in_t3")) { b.openInT3(b.url) } }
         Button(L("menu_reveal_in_finder")) { b.revealInFinder([]) }
         Divider()
         Button(b.isFavourite(b.url) ? L("menu_remove_favourite") : L("menu_add_favourite")) { b.toggleFavourite(b.url) }

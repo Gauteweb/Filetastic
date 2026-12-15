@@ -349,6 +349,9 @@ private struct FilterField: View {
 private struct Sidebar: View {
     @Environment(Browser.self) private var b
     @FocusState private var focused: Bool
+    @FocusState private var searchFocused: Bool
+    /// Søket i Claude Code-prosjektene.
+    @ViewState private var search = ""
 
     var body: some View {
         VStack(spacing: 0) {
@@ -359,20 +362,37 @@ private struct Sidebar: View {
                 }
                 .padding([.horizontal, .top], 8)
             }
+            if showsClaude && !b.claudeProjects.isEmpty {
+                PField(placeholder: L("sidebar_claude_search"), text: $search, icon: "magnifyingglass", onSubmit: {
+                    if let first = claudeMatches.first {
+                        b.go(first.url)
+                        b.requestListFocus()
+                    }
+                }, focused: $searchFocused)
+                .onExitCommand {
+                    if search.isEmpty { b.requestListFocus() } else { search = "" }
+                }
+                .padding([.horizontal, .top], 8)
+            }
             ScrollView {
                 VStack(alignment: .leading, spacing: 2) {
                     if showsClaude {
-                        header(L("sidebar_claude_projects"))
                         if b.claudeProjects.isEmpty {
                             Text(L("sidebar_claude_empty"))
                                 .font(.system(size: 12))
                                 .foregroundStyle(PT.muted)
                                 .padding(.horizontal, 8)
                         }
-                        ForEach(b.claudeProjects) { SidebarRow(place: $0) }
+                        if !b.claudeProjects.isEmpty && claudeMatches.isEmpty {
+                            Text(L("sidebar_claude_no_match"))
+                                .font(.system(size: 12))
+                                .foregroundStyle(PT.muted)
+                                .padding(.horizontal, 8)
+                        }
+                        ForEach(claudeMatches) { SidebarRow(place: $0, customizable: .claude) }
                     } else {
                         header(L("sidebar_favourites"))
-                        ForEach(b.favourites) { SidebarRow(place: $0) }
+                        ForEach(b.favourites) { SidebarRow(place: $0, customizable: .favourites) }
                         header(L("sidebar_locations")).padding(.top, 10)
                         ForEach(b.volumes) { SidebarRow(place: $0) }
                     }
@@ -403,7 +423,16 @@ private struct Sidebar: View {
 
     /// Stedene i den rekkefølgen de står, papirkurven nederst.
     private var places: [Place] {
-        (showsClaude ? b.claudeProjects : b.favourites + b.volumes) + [.trash]
+        (showsClaude ? claudeMatches : b.favourites + b.volumes) + [.trash]
+    }
+
+    /// Claude Code-prosjektene som passer søket (navnet, aliaset eller mappenavnet).
+    private var claudeMatches: [Place] {
+        let q = search.trimmingCharacters(in: .whitespaces)
+        guard !q.isEmpty else { return b.claudeProjects }
+        return b.claudeProjects.filter { p in
+            p.name.localizedStandardContains(q) || (p.standardName ?? "").localizedStandardContains(q)
+        }
     }
 
     /// ↑ ↓ går til stedet over eller under (mappen åpnes med en gang), ↩ og → går til fillisten.
@@ -461,6 +490,9 @@ private struct SidebarRow: View {
     let place: Place
     /// Papirkurven: slipp flytter til papirkurven, og menyen har bare det som gir mening der.
     var isTrash = false
+    /// Raden står under Favoritter eller Claude Code-prosjektene: menyen kan gi den eget navn og symbol.
+    var customizable: Customizable? = nil
+    enum Customizable { case favourites, claude }
     @Environment(Browser.self) private var b
     @ViewState private var hover = false
     @ViewState private var dropTarget = false
@@ -513,10 +545,14 @@ private struct SidebarRow: View {
 
     @ViewBuilder private var menu: some View {
         Button(b.isFavourite(place.url) ? L("menu_remove_favourite") : L("menu_add_favourite")) { b.toggleFavourite(place.url) }
+        if let customizable {
+            Button(L("menu_customize_favourite")) { b.presentCustomizePlace(place, claude: customizable == .claude) }
+        }
         Divider()
         Button(L("menu_open_in_terminal")) { b.openInTerminal(place.url) }
         if b.tabbyApp != nil { Button(L("menu_open_in_tabby")) { b.openInTabby(place.url) } }
         if b.claudeCLI != nil { Button(L("menu_open_in_claude")) { b.openInClaude(place.url) } }
+        if b.t3App != nil { Button(L("menu_open_in_t3")) { b.openInT3(place.url) } }
         Button(L("menu_reveal_in_finder")) { NSWorkspace.shared.open(place.url) }
         Button(L("menu_copy_path")) {
             NSPasteboard.general.clearContents()

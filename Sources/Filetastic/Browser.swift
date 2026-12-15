@@ -58,7 +58,9 @@ final class Browser {
     private(set) var freeSpace: Int64?
     private(set) var volumes: [Place] = Place.volumes()
     /// Mappene Claude Code har vært brukt i (se [Place.claudeProjects]). Lastes på nytt når appen blir aktiv.
-    private(set) var claudeProjects: [Place] = []
+    private var claudeProjectList: [Place] = []
+    /// Claude Code-prosjektene med egne navn og symboler.
+    var claudeProjects: [Place] { claudeProjectList.map { PlaceCustomizations.claude.apply($0) } }
     /// Om sidepanelet viser Claude Code-prosjektene i stedet for favoritter og steder (bare når Claude Code er installert).
     var sidebarShowsClaude: Bool { didSet { save(sidebarShowsClaude, "sidebar_shows_claude") } }
 
@@ -185,7 +187,7 @@ final class Browser {
         Task.detached(priority: .utility) {
             let list = Place.claudeProjects()
             await MainActor.run { [weak self] in
-                if self?.claudeProjects != list { self?.claudeProjects = list }
+                if self?.claudeProjectList != list { self?.claudeProjectList = list }
                 let paths = Set(list.map(\.id))
                 if ClaudeFolders.shared.paths != paths { ClaudeFolders.shared.paths = paths }
             }
@@ -200,7 +202,7 @@ final class Browser {
     var favourites: [Place] {
         favouritePaths
             .filter { FileManager.default.fileExists(atPath: $0) }
-            .map { Place.favourite(path: $0) }
+            .map { PlaceCustomizations.favourites.apply(Place.favourite(path: $0)) }
     }
 
     /// Om mappen som vises er [place], også når en av dem er nådd gjennom en lenke.
@@ -228,6 +230,7 @@ final class Browser {
     func removeFavourite(_ url: URL) {
         let p = url.standardizedFileURL.path
         favouritePaths.removeAll { $0 == p }
+        PlaceCustomizations.favourites.reset(path: p)
     }
 
     func toggleFavourite(_ url: URL) {
@@ -636,6 +639,65 @@ final class Browser {
         NSWorkspace.shared.openApplication(at: tabby, configuration: config)
     }
 
+    /// T3 Code-appen, om den er installert.
+    var t3App: URL? { NSWorkspace.shared.urlForApplication(withBundleIdentifier: Self.t3BundleID) }
+    private static let t3BundleID = "com.t3tools.t3code"
+
+    /// Åpner [folder] som et prosjekt i T3 Code (beta). T3 Code tar ikke imot mapper som dokumenter, så vi bruker
+    /// kommandolinjen («t3 app <mappe>»), som bare virker når appen kjører. Kjører den ikke, starter vi den og prøver
+    /// igjen til den svarer.
+    func openInT3(_ folder: URL) {
+        guard let app = t3App else { return }
+        let wasRunning = !NSRunningApplication.runningApplications(withBundleIdentifier: Self.t3BundleID).isEmpty
+        if !wasRunning {
+            NSWorkspace.shared.openApplication(at: app, configuration: NSWorkspace.OpenConfiguration())
+        }
+        let path = folder.path
+        Task { [weak self] in
+            let attempts = wasRunning ? 2 : 20
+            var ok = false
+            for i in 0..<attempts {
+                if i > 0 { try? await Task.sleep(for: .seconds(1)) }
+                ok = await Task.detached { Self.runT3App(app: app, path: path) }.value
+                if ok { break }
+            }
+            if ok {
+                NSRunningApplication.runningApplications(withBundleIdentifier: Self.t3BundleID).first?.activate()
+            } else {
+                self?.ui.toast(L("toast_t3_failed"))
+            }
+        }
+    }
+
+    /// Kjører «t3 app <sti>» og sier om det gikk. Bruker kommandoen T3 Code legger i ~/.local/bin, ellers den som
+    /// følger med appen (Electron kjørt som Node). Avbrytes etter 10 sekunder.
+    nonisolated private static func runT3App(app: URL, path: String) -> Bool {
+        let p = Process()
+        let wrapper = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".local/bin/t3")
+        if FileManager.default.isExecutableFile(atPath: wrapper.path) {
+            p.executableURL = wrapper
+            p.arguments = ["app", path]
+        } else {
+            guard let bundle = Bundle(url: app), let exe = bundle.executableURL else { return false }
+            let cli = app.appendingPathComponent("Contents/Resources/app.asar/apps/server/dist/bin.mjs").path
+            p.executableURL = exe
+            p.arguments = [cli, "app", path]
+            var env = ProcessInfo.processInfo.environment
+            env["ELECTRON_RUN_AS_NODE"] = "1"
+            p.environment = env
+        }
+        p.standardOutput = FileHandle.nullDevice
+        p.standardError = FileHandle.nullDevice
+        do { try p.run() } catch { return false }
+        let deadline = Date().addingTimeInterval(10)
+        while p.isRunning && Date() < deadline { Thread.sleep(forTimeInterval: 0.1) }
+        if p.isRunning {
+            p.terminate()
+            return false
+        }
+        return p.terminationStatus == 0
+    }
+
     /// Claude Code-kommandoen, om den er installert. Apper startet fra Finder får ikke brukerens PATH,
     /// så vi ser etter de vanlige installasjonsstedene.
     var claudeCLI: String? { Self.claudeCLIPath }
@@ -1018,6 +1080,47 @@ final class Favourites {
 
     private init() {
         paths = UserDefaults.standard.stringArray(forKey: "favourites") ?? Place.builtIn.map(\.id)
+    }
+}
+
+/// Egne navn (alias) og symboler for steder i sidepanelet, etter sti. Favorittene og Claude Code-prosjektene
+/// har hvert sitt sett, så de kan tilpasses hver for seg. Aliaset endrer bare navnet i sidepanelet, ikke mappen på disken.
+/// Felles for alle vinduene.
+@MainActor @Observable
+final class PlaceCustomizations {
+    static let favourites = PlaceCustomizations(key: "favourite")
+    static let claude = PlaceCustomizations(key: "claude_project")
+
+    @ObservationIgnored private let key: String
+    private(set) var names: [String: String] { didSet { UserDefaults.standard.set(names, forKey: key + "_names") } }
+    private(set) var icons: [String: String] { didSet { UserDefaults.standard.set(icons, forKey: key + "_icons") } }
+
+    private init(key: String) {
+        self.key = key
+        let d = UserDefaults.standard
+        names = d.dictionary(forKey: key + "_names") as? [String: String] ?? [:]
+        icons = d.dictionary(forKey: key + "_icons") as? [String: String] ?? [:]
+    }
+
+    /// [standard] med eget navn og symbol når det er satt.
+    func apply(_ standard: Place) -> Place {
+        var p = Place(url: standard.url, name: names[standard.id] ?? standard.name, icon: icons[standard.id] ?? standard.icon,
+                      ejectable: standard.ejectable)
+        p.standardName = standard.name
+        p.standardIcon = standard.icon
+        return p
+    }
+
+    /// Setter eget navn og symbol. nil (eller tomt navn) gir tilbake standardnavnet eller -symbolet.
+    func customize(_ place: Place, name: String?, icon: String?) {
+        let n = name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        names[place.id] = n.isEmpty || n == place.standardName ? nil : n
+        icons[place.id] = icon == nil || icon == place.standardIcon ? nil : icon
+    }
+
+    func reset(path: String) {
+        names[path] = nil
+        icons[path] = nil
     }
 }
 

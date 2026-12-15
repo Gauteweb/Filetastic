@@ -79,7 +79,17 @@ struct Place: Identifiable, Hashable {
     let name: String
     let icon: String
     var ejectable = false
+    /// Navnet og symbolet stedet har uten alias (se [PlaceCustomizations]).
+    var standardName: String?
+    var standardIcon: String?
     var id: String { url.standardizedFileURL.path }
+
+    init(url: URL, name: String, icon: String, ejectable: Bool = false) {
+        self.url = url
+        self.name = name
+        self.icon = icon
+        self.ejectable = ejectable
+    }
 
     /// Sidepanelplassen for en favorittmappe: innebygde steder beholder navn og symbol, andre mapper får mappenavnet.
     static func favourite(path: String) -> Place {

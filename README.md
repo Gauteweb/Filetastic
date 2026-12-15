@@ -62,7 +62,7 @@ this.
 - List or icon view, with folders first
 - Several windows, each with its own folder and history
 - Quick Look with the space bar
-- Favourites, disks and the Trash in the sidebar
+- Favourites, disks and the Trash in the sidebar, with your own names and symbols for favourites
 - Total size of the selection, folders included, in the status bar
 - Undo with ⌘Z
 - Open a folder in Terminal or [Tabby](https://tabby.sh)
@@ -77,17 +77,22 @@ your projects. A *project* is a folder Claude Code has been used in: Filetastic 
 as a project.
 
 - **Projects in the sidebar.** Two tabs sit at the top of the sidebar: *Navigation* (favourites and
-  disks) and *Claude Code*, which lists your projects, most recently used first. Right-click a
-  project to open it in Claude Code, Terminal or Finder. With two trees side by side (⌘3), the
-  projects are also in the location menu of each tree.
+  disks) and *Claude Code*, which lists your projects, most recently used first. The search field
+  above the list filters the projects by name. Right-click a project to open it in Claude Code,
+  Terminal or Finder, or to give it your own name and symbol (only shown in the sidebar; the folder
+  keeps its name). With two trees side by side (⌘3), the projects are also in the location menu of
+  each tree.
 - **Orange folders.** Project folders and every folder below them have orange folder icons, like the
   Claude logo, so you can see at a glance what belongs to a project.
 - **Buttons in the project folder.** In a project folder (not in the folders below it), buttons above
-  the file list open the folder in Claude Code or in Visual Studio Code. Each button only shows when
-  the app is installed.
+  the file list open the folder in Claude Code, in Visual Studio Code or in
+  [T3 Code](https://github.com/pingdotgg/t3code) (beta). Each button only shows when the app is
+  installed.
 - **Open any folder in Claude Code** from the File menu or by right-clicking a folder or the
   background of the file list. Claude Code starts in Tabby if Tabby is installed, otherwise in
   Terminal.
+- **Open any folder in T3 Code (beta)** by right-clicking it, when T3 Code is installed. Filetastic
+  starts T3 Code first if it is not running.
 
 ## Access to protected folders
 

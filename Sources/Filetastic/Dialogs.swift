@@ -283,6 +283,97 @@ extension Browser {
     func presentInfo(_ item: FileItem) {
         ui.present(FileInfoDialog(item: item))
     }
+
+    /// Gi et sted i sidepanelet eget navn og symbol, i favorittenes eller Claude Code-prosjektenes sett.
+    func presentCustomizePlace(_ place: Place, claude: Bool) {
+        ui.present(PlaceDialog(place: place, store: claude ? .claude : .favourites,
+                               title: L(claude ? "claude_project_title" : "favourite_title")))
+    }
+}
+
+// MARK: - Navn og symbol i sidepanelet
+
+/// Gi et sted i sidepanelet eget navn (alias) og symbol. Mappen på disken endres ikke.
+private struct PlaceDialog: View {
+    let place: Place
+    let store: PlaceCustomizations
+    let title: String
+    @ViewState private var name = ""
+    @ViewState private var icon = ""
+    @FocusState private var focused: Bool
+    @Environment(Browser.self) private var b
+
+    /// Symbolene man kan velge mellom.
+    private static let symbols = [
+        "folder.fill", "sparkle", "folder.badge.gearshape", "folder.badge.person.crop", "tray.full.fill", "archivebox.fill",
+        "house.fill", "building.2.fill", "briefcase.fill", "doc.fill", "doc.text.fill",
+        "book.fill", "books.vertical.fill", "graduationcap.fill", "pencil", "paintbrush.fill",
+        "photo.fill", "camera.fill", "film.fill", "music.note", "mic.fill",
+        "terminal.fill", "chevron.left.forwardslash.chevron.right", "hammer.fill", "wrench.and.screwdriver.fill", "gearshape.fill",
+        "cpu.fill", "server.rack", "externaldrive.fill", "icloud.fill", "network",
+        "globe", "cloud.fill", "arrow.down.circle.fill", "shippingbox.fill", "cart.fill",
+        "person.fill", "person.2.fill", "heart.fill", "star.fill", "flag.fill",
+        "bookmark.fill", "tag.fill", "lock.fill", "key.fill", "bolt.fill",
+        "leaf.fill", "flame.fill", "sparkles", "gamecontroller.fill", "airplane",
+    ]
+
+    private var standardName: String { place.standardName ?? place.name }
+    private var standardIcon: String { place.standardIcon ?? place.icon }
+
+    var body: some View {
+        PDialog(title, buttons: [
+            DialogButton(text: L("favourite_reset")) {
+                name = ""
+                icon = standardIcon
+            },
+            .close(L("cancel")),
+            DialogButton(text: L("favourite_save")) { save() },
+        ], width: 460) {
+            VStack(alignment: .leading, spacing: 10) {
+                PField(placeholder: standardName, text: $name, icon: icon, onSubmit: save, focused: $focused)
+                Text(L("favourite_name_hint"))
+                    .font(.system(size: PF.small))
+                    .foregroundStyle(PT.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text(L("favourite_icon"))
+                    .font(.system(size: PF.small, weight: .bold))
+                    .foregroundStyle(PT.topBarText)
+                    .padding(.top, 6)
+                LazyVGrid(columns: Array(repeating: GridItem(.fixed(34), spacing: 6), count: 10), spacing: 6) {
+                    ForEach(symbolChoices, id: \.self) { s in
+                        let active = s == icon
+                        Image(systemName: s)
+                            .font(.system(size: 15))
+                            .foregroundStyle(active ? PT.navActive : PT.link)
+                            .frame(width: 34, height: 34)
+                            .background(active ? PT.pressedBg : Color.clear)
+                            .pBorder(active ? PT.pressedBorder : PT.border.opacity(0.35))
+                            .contentShape(Rectangle())
+                            .onTapGesture { icon = s }
+                            .help(s)
+                    }
+                }
+            }
+            .padding(1)
+        }
+        .onAppear {
+            name = place.name == standardName ? "" : place.name
+            icon = place.icon
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { focused = true }
+        }
+    }
+
+    /// Standardsymbolet til stedet (og et symbol valgt tidligere) står først, så de alltid kan velges.
+    private var symbolChoices: [String] {
+        var list = Self.symbols
+        for s in [place.icon, standardIcon].reversed() where !list.contains(s) { list.insert(s, at: 0) }
+        return list
+    }
+
+    private func save() {
+        store.customize(place, name: name, icon: icon)
+        b.ui.dismissDialog()
+    }
 }
 
 // MARK: - Info
