@@ -116,6 +116,14 @@ macOS asks the first time Filetastic opens Desktop, Documents or Downloads. To b
 other protected folders, give Filetastic “Full Disk Access” under
 **System Settings → Privacy & Security**, then restart the app.
 
+If Filetastic doesn't show up when you click **+** and search for it, drag the app into the list
+instead. Spotlight doesn't index Homebrew's folder, so the search can't find the app there. To show the
+app in Finder, run:
+
+```bash
+open -R "$(brew --prefix filetastic)/Filetastic.app"
+```
+
 The app is not signed with a Developer ID certificate, so macOS treats each new version as a new
 app. After `brew upgrade filetastic`, turn Full Disk Access off and on again for Filetastic.
 
