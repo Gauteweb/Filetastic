@@ -12,7 +12,7 @@ enum Lang {
 
 private let stringsNB: [String: String] = [
     "app_name": "Filetastic",
-    "about_text": "En bedre filutforsker for macOS, designet av Gaute Holmin.",
+    "about_text": "En bedre filutforsker for macOS, laget for KI-alderen. Utviklet av Gaute Holmin.",
     "about_version": "Versjon %@",
     "close": "Lukk",
     "cancel": "Avbryt",
@@ -103,6 +103,9 @@ private let stringsNB: [String: String] = [
     "settings_agent": "Kodeagent",
     "settings_agent_help": "Filetastic viser én kodeagent om gangen: prosjektene i sidepanelet, fargen på prosjektmappene, knappen over fillisten, menyvalgene og ⌥⌘K.",
     "settings_not_installed": "Ikke installert",
+    "settings_fda": "Full disktilgang",
+    "settings_fda_help": "For å se papirkurven og andre beskyttede mapper trenger Filetastic full disktilgang i Systeminnstillinger → Personvern og sikkerhet. Finner du ikke Filetastic når du trykker +, kan du dra appen inn i listen. Etter hver oppgradering må tilgangen slås av og på igjen.",
+    "settings_fda_docs": "Les mer på GitHub",
     "settings_none_installed": "Ingen av dem er installert. Installer Claude Code, Codex eller Mistral Vibe, så dukker de opp her.",
     "menu_new_window": "Nytt vindu",
     "menu_new_folder": "Ny mappe",
@@ -279,7 +282,7 @@ private let stringsNB: [String: String] = [
 
 private let stringsEN: [String: String] = [
     "app_name": "Filetastic",
-    "about_text": "A better file explorer for macOS designed by Gaute Holmin.",
+    "about_text": "A better file explorer for macOS designed for the AI era. Developed by Gaute Holmin.",
     "about_version": "Version %@",
     "close": "Close",
     "cancel": "Cancel",
@@ -370,6 +373,9 @@ private let stringsEN: [String: String] = [
     "settings_agent": "Coding agent",
     "settings_agent_help": "Filetastic shows one coding agent at a time: its projects in the sidebar, the colour of project folders, the button above the file list, the menu items and ⌥⌘K.",
     "settings_not_installed": "Not installed",
+    "settings_fda": "Full Disk Access",
+    "settings_fda_help": "To browse the Trash and other protected folders, Filetastic needs Full Disk Access in System Settings → Privacy & Security. If Filetastic doesn't show up when you click +, drag the app into the list. After each upgrade, turn the access off and on again.",
+    "settings_fda_docs": "Read more on GitHub",
     "settings_none_installed": "None of them is installed. Install Claude Code, Codex or Mistral Vibe and it shows up here.",
     "menu_new_window": "New Window",
     "menu_new_folder": "New Folder",

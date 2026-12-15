@@ -298,10 +298,49 @@ struct SettingsDialog: View {
     var body: some View {
         PDialog(L("settings_title"), buttons: [.close()], width: 780) {
             HStack(alignment: .top, spacing: 22) {
-                AgentSettingsColumn().frame(maxWidth: .infinity, alignment: .topLeading)
+                VStack(alignment: .leading, spacing: 16) {
+                    AgentSettingsColumn()
+                    PDivider(color: PT.border.opacity(0.5))
+                    FullDiskAccessInfo()
+                }
+                .frame(maxWidth: .infinity, alignment: .topLeading)
                 Rectangle().fill(PT.border.opacity(0.5)).frame(width: 1)
                 ThemeSettings().frame(maxWidth: .infinity, alignment: .topLeading)
             }
+        }
+    }
+}
+
+/// Kort forklaring om full disktilgang, med lenke til dokumentasjonen på GitHub. Under agentvalget i Innstillinger.
+private struct FullDiskAccessInfo: View {
+    static let docs = URL(string: "https://github.com/Gauteweb/Filetastic#access-to-protected-folders")!
+    @ViewState private var hover = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(L("settings_fda")).bold().foregroundStyle(PT.text)
+            Text(L("settings_fda_help"))
+                .foregroundStyle(PT.muted)
+                .font(.system(size: PF.small))
+                .fixedSize(horizontal: false, vertical: true)
+            Button {
+                NSWorkspace.shared.open(Self.docs)
+            } label: {
+                HStack(spacing: 6) {
+                    Text(L("settings_fda_docs"))
+                    Image(systemName: "arrow.up.right.square")
+                }
+                .font(.system(size: PF.small, weight: .semibold))
+                .foregroundStyle(PT.link)
+                .padding(.horizontal, 10)
+                .frame(height: 26)
+                .background(hover ? PT.link.opacity(0.1) : Color.clear)
+                .pBorder(PT.border)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .onHover { hover = $0 }
+            .help(Self.docs.absoluteString)
         }
     }
 }
