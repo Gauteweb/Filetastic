@@ -38,6 +38,18 @@ struct AutoHeightScroll<Content: View>: View {
     }
 }
 
+private struct DialogContentHeightKey: EnvironmentKey {
+    static let defaultValue: CGFloat = 520
+}
+
+extension EnvironmentValues {
+    /// Hvor høyt innholdet i en dialog kan bli før det ruller (følger vindusstørrelsen).
+    var dialogContentHeight: CGFloat {
+        get { self[DialogContentHeightKey.self] }
+        set { self[DialogContentHeightKey.self] = newValue }
+    }
+}
+
 /// Dialog i temaets stil: flate med tynn kantlinje, tittel i overskriftsfargen og tekstknapper nederst.
 struct PDialog<Content: View>: View {
     let title: String
@@ -45,6 +57,7 @@ struct PDialog<Content: View>: View {
     var width: CGFloat = 420
     @ViewBuilder let content: Content
     @Environment(Browser.self) private var browser
+    @Environment(\.dialogContentHeight) private var contentHeight
 
     init(_ title: String, buttons: [DialogButton], width: CGFloat = 420, @ViewBuilder content: () -> Content) {
         self.title = title
@@ -60,7 +73,7 @@ struct PDialog<Content: View>: View {
                 .foregroundStyle(PT.topBarText)
                 .lineLimit(2)
                 .truncationMode(.middle)
-            AutoHeightScroll { content }
+            AutoHeightScroll(maxHeight: contentHeight) { content }
             HStack(spacing: 4) {
                 Spacer()
                 ForEach(Array(buttons.enumerated()), id: \.offset) { _, b in
@@ -279,6 +292,27 @@ extension Browser {
             },
         ]) {
             Text(message).foregroundStyle(PT.text).fixedSize(horizontal: false, vertical: true)
+        })
+    }
+
+    /// Spør før mapper i et git-repo flyttes med dra og slipp (se drop).
+    func presentConfirmMove(_ urls: [URL], to dest: URL) {
+        let names = urls.map { FileManager.default.displayName(atPath: $0.path) }
+        let what = names.count == 1 ? "«\(names[0])»" : Lp("move_confirm_items", names.count)
+        let target = FileManager.default.displayName(atPath: dest.path)
+        ui.present(PDialog(L("move_confirm_title"), buttons: [
+            .close(L("cancel")),
+            DialogButton(text: L("move_confirm_button"), closes: true) { [weak self] in
+                self?.transfer(urls, to: dest, move: true)
+            },
+        ]) {
+            VStack(alignment: .leading, spacing: 8) {
+                Text(L("move_confirm_text", what, target)).foregroundStyle(PT.text).fixedSize(horizontal: false, vertical: true)
+                Text(L("move_confirm_hint"))
+                    .font(.system(size: PF.small))
+                    .foregroundStyle(PT.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         })
     }
 

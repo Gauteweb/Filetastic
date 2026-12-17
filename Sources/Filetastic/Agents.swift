@@ -4,7 +4,7 @@ import SwiftUI
 /// Kodeagentene Filetastic kan vise prosjekter for og starte i en mappe. Bare én av dem vises om gangen
 /// (velges i Innstillinger, se [AgentSettings]), så grensesnittet ikke fylles med knapper.
 enum Agent: String, CaseIterable, Identifiable, Sendable {
-    case claude, codex, vibe
+    case claude, codex, vibe, gemini
 
     var id: String { rawValue }
 
@@ -13,6 +13,7 @@ enum Agent: String, CaseIterable, Identifiable, Sendable {
         case .claude: "Claude Code"
         case .codex: "Codex"
         case .vibe: "Mistral Vibe"
+        case .gemini: "Gemini CLI"
         }
     }
 
@@ -22,6 +23,7 @@ enum Agent: String, CaseIterable, Identifiable, Sendable {
         case .claude: "sparkle"
         case .codex: "terminal.fill"
         case .vibe: "wind"
+        case .gemini: "sparkles"
         }
     }
 
@@ -31,6 +33,7 @@ enum Agent: String, CaseIterable, Identifiable, Sendable {
         case .claude: NSColor(srgbRed: 0xD9 / 255, green: 0x77 / 255, blue: 0x57 / 255, alpha: 1)
         case .codex: NSColor(srgbRed: 0x5B / 255, green: 0x6B / 255, blue: 0xE8 / 255, alpha: 1)
         case .vibe: NSColor(srgbRed: 0xFA / 255, green: 0x50 / 255, blue: 0x0F / 255, alpha: 1)
+        case .gemini: NSColor(srgbRed: 0x42 / 255, green: 0x85 / 255, blue: 0xF4 / 255, alpha: 1)
         }
     }
 
@@ -40,6 +43,7 @@ enum Agent: String, CaseIterable, Identifiable, Sendable {
         case .claude: "claude"
         case .codex: "codex"
         case .vibe: "vibe"
+        case .gemini: "gemini"
         }
     }
 
@@ -58,11 +62,22 @@ enum Agent: String, CaseIterable, Identifiable, Sendable {
         // Codex-appen har kommandoen med seg
         case .codex: places.append("/Applications/Codex.app/Contents/Resources/codex")
         case .vibe: places.append("\(home)/.cargo/bin/vibe")
+        // MacPorts
+        case .gemini: places.append("/opt/local/bin/gemini")
         }
         return places.first { FileManager.default.isExecutableFile(atPath: $0) }
     }
 
     var isInstalled: Bool { cliPath != nil }
+
+    /// Argumentene som starter agenten med [prompt] som første beskjed (og lar den fortsette som vanlig).
+    /// nil når vi ikke vet om agenten kan det.
+    func promptArguments(_ prompt: String) -> [String]? {
+        switch self {
+        case .claude, .codex, .vibe: [prompt]
+        case .gemini: ["-i", prompt]
+        }
+    }
 
     /// Agentene som er installert, i fast rekkefølge.
     static var installed: [Agent] { allCases.filter(\.isInstalled) }
@@ -73,6 +88,7 @@ enum Agent: String, CaseIterable, Identifiable, Sendable {
         case .claude: .claude
         case .codex: .codex
         case .vibe: .vibe
+        case .gemini: .gemini
         }
     }
 
@@ -83,6 +99,7 @@ enum Agent: String, CaseIterable, Identifiable, Sendable {
         case .claude: used = AgentProjects.claude()
         case .codex: used = AgentProjects.codex()
         case .vibe: used = AgentProjects.vibe()
+        case .gemini: used = AgentProjects.gemini()
         }
         return AgentProjects.places(used, icon: icon)
     }
@@ -216,6 +233,46 @@ enum AgentProjects {
                 ?? .distantPast
             let p = normalize(dir)
             if time > found[p] ?? .distantPast { found[p] = time }
+        }
+        return found
+    }
+
+    /// Gemini CLI fører listen i `~/.gemini/projects.json` («projects»: sti → kortnavn), og øktene ligger i
+    /// `~/.gemini/tmp/<kortnavn>/chats/session-….json(l)`; den nyeste endringstiden der sier når prosjektet sist
+    /// ble brukt. Hver `tmp/<kortnavn>/` har også stien i `.project_root`, som brukes når listen mangler.
+    /// Mapper som er godkjent i `~/.gemini/trustedFolders.json` (sti → «TRUST_FOLDER» o.l.) tas også med.
+    /// Eldre versjoner (før omtrent 0.29) kalte mappene etter en SHA-256 av stien; dem kan vi ikke lese.
+    nonisolated static func gemini() -> [String: Date] {
+        let fm = FileManager.default
+        let root = fm.homeDirectoryForCurrentUser.appendingPathComponent(".gemini")
+        let tmp = root.appendingPathComponent("tmp")
+        var slugs: [String: String] = [:]
+        if let data = try? Data(contentsOf: root.appendingPathComponent("projects.json")),
+           let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           let projects = json["projects"] as? [String: String] {
+            for (path, slug) in projects { slugs[normalize(path)] = slug }
+        }
+        for dir in (try? fm.contentsOfDirectory(at: tmp, includingPropertiesForKeys: nil)) ?? [] {
+            guard let path = try? String(contentsOf: dir.appendingPathComponent(".project_root"), encoding: .utf8)
+                .trimmingCharacters(in: .whitespacesAndNewlines), !path.isEmpty else { continue }
+            let p = normalize(path)
+            if slugs[p] == nil { slugs[p] = dir.lastPathComponent }
+        }
+        var found: [String: Date] = [:]
+        let keys: [URLResourceKey] = [.contentModificationDateKey]
+        for (path, slug) in slugs {
+            let chats = tmp.appendingPathComponent(slug).appendingPathComponent("chats")
+            let files = (try? fm.contentsOfDirectory(at: chats, includingPropertiesForKeys: keys)) ?? []
+            found[path] = files
+                .filter { $0.lastPathComponent.hasPrefix("session-") }
+                .compactMap { try? $0.resourceValues(forKeys: Set(keys)).contentModificationDate }
+                .max() ?? .distantPast
+        }
+        if let data = try? Data(contentsOf: root.appendingPathComponent("trustedFolders.json")),
+           let text = String(data: data, encoding: .utf8) {
+            // Filen kan ha kommentarer; hver oppføring er «"sti": "NIVÅ"»
+            let entries = matches(#""((?:[^"\\]|\\.)*)"\s*:\s*"(TRUST_FOLDER|TRUST_PARENT)""#, in: text, json: true)
+            for path in entries where found[normalize(path)] == nil { found[normalize(path)] = .distantPast }
         }
         return found
     }

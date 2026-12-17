@@ -303,13 +303,18 @@ struct RootView: View {
     @ViewBuilder
     private var dialogs: some View {
         ForEach(ui.dialogs) { d in
-            ZStack {
-                Color.black.opacity(0.45)
-                    .ignoresSafeArea()
-                    .onTapGesture { ui.dismissDialog() }
-                d.content
-                    .padding(24)
-                    .shadow(color: .black.opacity(0.35), radius: 16)
+            GeometryReader { geo in
+                ZStack {
+                    Color.black.opacity(0.45)
+                        .ignoresSafeArea()
+                        .onTapGesture { ui.dismissDialog() }
+                    d.content
+                        // Innholdet kan bli så høyt som vinduet tillater: høyden minus tittel, knapper og marger
+                        .environment(\.dialogContentHeight, max(300, geo.size.height - 210))
+                        .padding(24)
+                        .shadow(color: .black.opacity(0.35), radius: 16)
+                }
+                .frame(width: geo.size.width, height: geo.size.height)
             }
             .transition(.opacity)
         }
@@ -412,12 +417,15 @@ private struct WindowConfigurator: NSViewRepresentable {
 
     #if DEBUG
     /// Bare for utvikling: FILETASTIC_SNAPSHOT=fil.png lagrer et bilde av vinduet etter oppstart
-    /// (FILETASTIC_GO=sti, FILETASTIC_THEME=tema, FILETASTIC_GRID=1, FILETASTIC_DUAL=1, FILETASTIC_SIDEBAR=agent|nav og FILETASTIC_AGENT=claude|codex|vibe velger hva som vises;
+    /// (FILETASTIC_GO=sti, FILETASTIC_THEME=tema, FILETASTIC_GRID=1, FILETASTIC_DUAL=1, FILETASTIC_SIDEBAR=agent|nav og FILETASTIC_AGENT=claude|codex|vibe|gemini velger hva som vises, FILETASTIC_WINDOW=1200x1000 størrelsen, FILETASTIC_PULL=1 trykker på pull-knappen, FILETASTIC_AGENT_HOME=mappe leser agentøktene derfra;
     /// FILETASTIC_DUAL_LEFT og _RIGHT=«rot|utfoldede mapper|valgte», kommaseparert, styrer de to trærne).
     private func debugSnapshot(_ w: NSWindow, _ b: Browser) {
         let env = ProcessInfo.processInfo.environment
         guard let out = env["FILETASTIC_SNAPSHOT"] else { return }
         if let t = env["FILETASTIC_THEME"] { ThemeManager.shared.theme = AppTheme.from(t) }
+        if let size = env["FILETASTIC_WINDOW"]?.split(separator: "x").compactMap({ Double($0) }), size.count == 2 {
+            w.setContentSize(NSSize(width: size[0], height: size[1]))
+        }
         if let p = env["FILETASTIC_GO"] { b.goTo(address: p) }
         if env["FILETASTIC_GRID"] != nil { b.viewMode = .grid }
         if env["FILETASTIC_HIDDEN"] != nil { b.showHidden = true }
@@ -431,6 +439,8 @@ private struct WindowConfigurator: NSViewRepresentable {
             if env["FILETASTIC_DIALOG"] == "info", let i = b.visible.first { b.presentInfo(i) }
             if env["FILETASTIC_DIALOG"] == "usage" { b.ui.present(DiskUsageDialog()) }
             if env["FILETASTIC_DIALOG"] == "settings" { b.ui.present(SettingsDialog()) }
+            if env["FILETASTIC_DIALOG"] == "image", let i = b.visible.first(where: { ImageViewer.isImage($0.url) }) { b.open([i]) }
+            if env["FILETASTIC_PULL"] != nil { b.pullGit() }
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
                 // FILETASTIC_SCALE=2 gir skarpe bilder også på en skjerm som ikke er Retina
                 let scale = CGFloat(Double(env["FILETASTIC_SCALE"] ?? "") ?? 0)

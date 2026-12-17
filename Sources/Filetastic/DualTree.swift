@@ -104,6 +104,12 @@ final class TreePane {
     @ObservationIgnored private var dirty: Set<String> = []
     @ObservationIgnored private var reloadWork: DispatchWorkItem?
     @ObservationIgnored private var pendingSelection: Set<String> = []
+    /// Git-statusen for hvert repo som vises i treet, etter rotmappen i repoet (se Git.swift).
+    var gitStates: [String: GitState] = [:]
+    /// Repoet hver innlest mappe ligger i (nil utenfor et repo).
+    @ObservationIgnored var gitRoots: [String: String?] = [:]
+    @ObservationIgnored var gitWatchers: [String: RepoWatcher] = [:]
+    @ObservationIgnored var gitWork: [String: DispatchWorkItem] = [:]
 
     init(key: String, fallback: URL, browser: Browser) {
         self.key = key
@@ -131,6 +137,7 @@ final class TreePane {
         children = [:]
         errors = [:]
         watchers = [:]
+        resetGit()
         selection = []
         anchor = nil
         cursor = nil
@@ -183,6 +190,7 @@ final class TreePane {
                     return a.name.localizedStandardCompare(b.name) == .orderedAscending
                 }
                 errors[path] = nil
+                refreshGit(forDir: path)
                 let found = pendingSelection.filter { p in list.contains { $0.path == p } }
                 if !found.isEmpty {
                     pendingSelection = []
@@ -332,7 +340,7 @@ final class TreePane {
         let event = NSApp.currentEvent
         let mods = event?.modifierFlags ?? []
         if (event?.clickCount ?? 1) >= 2 && !mods.contains(.command) && !mods.contains(.shift) {
-            if item.isFolder { toggle(item) } else { NSWorkspace.shared.open(item.url) }
+            if item.isFolder { toggle(item) } else { openFile(item) }
             return
         }
         let list = itemRows
@@ -384,11 +392,19 @@ final class TreePane {
     }
     #endif
 
+    /// Et bilde vises i bildeviseren (med de andre bildene i samme mappe), andre filer i standardprogrammet.
+    func openFile(_ item: FileItem) {
+        guard ImageViewer.isImage(item.url), let b = Browser.active else { NSWorkspace.shared.open(item.url); return }
+        let parent = item.url.deletingLastPathComponent().standardizedFileURL.path
+        ImageViewer.show(item, among: children[parent] ?? [item], in: b)
+    }
+
     /// ↩: en mappe blir roten i treet (man går inn i den), en fil åpnes.
     func openSelection() {
         let items = selectedItems
         guard !items.isEmpty else { NSSound.beep(); return }
-        for item in items where !item.isFolder { NSWorkspace.shared.open(item.url) }
+        let files = items.filter { !$0.isFolder }
+        if files.count == 1, let file = files.first { openFile(file) } else { for item in files { NSWorkspace.shared.open(item.url) } }
         if let folder = items.first(where: \.isFolder) { setRoot(folder.url) }
     }
 
@@ -690,6 +706,7 @@ private struct TreeRow: View {
             if item.isSymlink {
                 Image(systemName: "arrow.turn.up.right").font(.system(size: 9, weight: .bold)).foregroundStyle(PT.muted)
             }
+            GitBadge(item: item, state: pane.gitState(for: item))
             Spacer(minLength: 0)
         }
         .padding(.leading, CGFloat(depth) * 16 + 6)
@@ -697,7 +714,7 @@ private struct TreeRow: View {
         .frame(height: PF.rowHeight)
         .background(selected || dropTarget ? PT.pressedBg : hover ? PT.link.opacity(0.08) : Color.clear)
         .pBorder(selected || dropTarget ? PT.pressedBorder : Color.clear)
-        .opacity(item.isHidden ? 0.6 : 1)
+        .opacity(dimming(item, pane.gitState(for: item)))
         .padding(.horizontal, 4)
         .contentShape(Rectangle())
         .onHover { hover = $0 }

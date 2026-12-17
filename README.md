@@ -1,7 +1,7 @@
 # Filetastic
 
 A file explorer for macOS with a browser-style address bar and a single button for showing hidden
-files. If you work with Claude Code, Codex or Mistral Vibe, Filetastic has features you won't find in
+files. If you work with Claude Code, Codex, Mistral Vibe or Gemini CLI, Filetastic has features you won't find in
 Finder: it lists your projects, marks every folder in them in the agent's colour, and opens a project
 in the agent or in Visual Studio Code with one click (see [Coding agents](#coding-agents)).
 
@@ -56,30 +56,44 @@ this.
   F5 copies and F6 moves to the other tree, and buttons show the same folder on both sides
 - ⇥ and ⇧⇥ move between the address bar, the sidebar and the file list (or the two trees)
 - ↩ opens the selected folder or file, ⌘↩ renames
-- Open Claude Code, Codex or Mistral Vibe in any folder with ⌥⌘K
-- See which folders take up the most space in a pie chart
+- Open Claude Code, Codex, Mistral Vibe or Gemini CLI in any folder with ⌥⌘K
+- Double-click an image to view it in Filetastic instead of Preview: ← and → step through the other
+  images in the same folder, ↩ opens it in the default app and Esc closes it.
+- See which folders take up the most space in a bar, and move build files and packages
+  (`node_modules`, `.build`, Rust and Maven `target`, Gradle and Flutter `build` …) to the Trash from there
+- Git status in git repositories: changed files are marked M (modified), A (added), U (untracked) or
+  ! (conflict), files and folders git ignores (like `node_modules` and `.build`) are dimmed, folders
+  with changes get a dot (updated as files change anywhere in the repository, also while another app
+  is in front), and the status bar shows the branch, commits ahead ↑
+  and behind ↓, and the number of changes, with the host (GitHub, GitLab, Bitbucket, Codeberg …)
+- Pull with one click: when the branch is behind, a Pull button shows in the status bar. Filetastic
+  fetches in the background and pulls with `git pull --ff-only`, so it never merges or rebases for you.
+  When a pull needs a choice (the branches have diverged, or you have uncommitted changes in the way),
+  nothing is changed, and Filetastic offers to hand it to your coding agent, a terminal or VS Code
 - All keyboard shortcuts behind the ? button (⌘?)
 - List or icon view, with folders first
 - Several windows, each with its own folder and history
 - Quick Look with the space bar
 - Favourites, disks and the Trash in the sidebar, with your own names and symbols for favourites
 - Total size of the selection, folders included, in the status bar
-- Undo with ⌘Z
+- Undo with ⌘Z, and a question before a folder inside a git repository is moved by drag and drop
 - Open a folder in Terminal or [Tabby](https://tabby.sh)
 - Five colour themes and adjustable text size
 - Projects of your coding agent, coloured project folders and one-click buttons (see [Coding agents](#coding-agents))
 
 ## Coding agents
 
-Filetastic helps you find and open your projects in one of three coding agents:
-[Claude Code](https://claude.com/claude-code), [Codex](https://github.com/openai/codex) and
-[Mistral Vibe](https://github.com/mistralai/mistral-vibe). To keep the interface tidy, it shows one
+Filetastic helps you find and open your projects in one of four coding agents:
+[Claude Code](https://claude.com/claude-code), [Codex](https://github.com/openai/codex),
+[Mistral Vibe](https://github.com/mistralai/mistral-vibe) and [Gemini CLI](https://github.com/google-gemini/gemini-cli). To keep the interface tidy, it shows one
 agent at a time: choose which in **Settings** (⌘,). Claude Code is the default; agents that are not
 installed can't be chosen, and if the one you chose is missing, Filetastic uses the first one that is
 installed.
 
-> **Note:** Codex support has not been tested with a real Codex installation yet, only with session
-> files in the format Codex is documented to use. Claude Code and Mistral Vibe have been tested.
+> **Note:** Codex and Gemini CLI support has not been tested with real installations yet, only with
+> files in the format they are documented to use. Claude Code and Mistral Vibe have been tested.
+> Gemini CLI projects are found from version 0.29 on; older versions stored them in a form
+> Filetastic can't read.
 
 A *project* is a folder the agent has been used in. Filetastic updates the list each time you switch
 back to the app, and your home folder is not counted as a project:
@@ -89,6 +103,7 @@ back to the app, and your home folder is not counted as a project:
 | Claude Code | `~/.claude.json` and the sessions in `~/.claude/projects` | orange |
 | Codex | the sessions in `~/.codex/sessions` and the trusted projects in `~/.codex/config.toml` | blue |
 | Mistral Vibe | the sessions in `~/.vibe/logs/session` and `~/.vibe/trusted_folders.toml` | red-orange |
+| Gemini CLI | `~/.gemini/projects.json`, the sessions in `~/.gemini/tmp` and `~/.gemini/trustedFolders.json` | blue |
 
 Below, *the agent* means the one chosen in Settings.
 
@@ -102,12 +117,34 @@ Below, *the agent* means the one chosen in Settings.
   colour, so you can see at a glance what belongs to a project.
 - **Buttons in the project folder.** In a project folder (not in the folders below it), buttons above
   the file list open the folder in the agent, in Visual Studio Code or in
-  [T3 Code](https://github.com/pingdotgg/t3code) (beta). Each button only shows when the app is
+  [T3 Code](https://github.com/pingdotgg/t3code). Each button only shows when the app is
   installed.
+- **Resume a session.** The ▾ next to the agent button in a project folder, and the project's
+  right-click menu in the sidebar, list the last ten sessions in the project with their titles. Pick
+  one to resume it in the agent (`claude --resume`, `codex resume`, `gemini --resume` or
+  `vibe --resume`). Resuming has been tested with Claude Code and Mistral Vibe; for Codex and Gemini
+  CLI the session lists are tested with files in the documented format.
+- **See whether the agent is working.** When the agent runs in a project or worktree, the sidebar
+  shows a pulsing dot while it works and a ring when it is waiting for you (its session has been
+  quiet for 30 seconds); the bar above the file list says the same. Filetastic looks for the agent's
+  processes and the folder they run in every three seconds while one of its windows is visible, also
+  when another app (like the terminal the agent runs in) is in front.
+- **Worktrees under their project.** A project with git worktrees gets a count and an arrow in the
+  sidebar that shows its worktrees, named after their branch, with a dot when they have uncommitted
+  changes. Worktrees the agent lists as projects of their own are moved under their project. In a
+  worktree, the bar above the file list says which branch and project it belongs to, with a link back;
+  in the project, a menu lists its worktrees.
+- **Instructions one click away.** The Instructions menu next to the agent button (also in the
+  project's right-click menu in the sidebar) lists the files that steer the agent in the project:
+  the project's own (`CLAUDE.md`, `AGENTS.md`, `GEMINI.md`, `.claude/rules` …, also in the folders
+  above), your personal ones, the ones for all projects, and the agent's own memory for the project
+  (Claude Code and Gemini CLI). Files open in VS Code when it is installed, otherwise in the default
+  app. Without an instruction file, the menu offers to let the agent create one
+  with `/init`.
 - **Open any folder in the agent** with ⌥⌘K, from the File menu or by right-clicking a folder or the
   background of the file list. The agent starts in Tabby if Tabby is installed, otherwise in Terminal.
 - **Open any folder in Visual Studio Code** by right-clicking it, when Visual Studio Code is installed.
-- **Open any folder in T3 Code (beta)** by right-clicking it, when T3 Code is installed. Filetastic
+- **Open any folder in T3 Code** by right-clicking it, when T3 Code is installed. Filetastic
   starts T3 Code first if it is not running.
 
 ## Access to protected folders

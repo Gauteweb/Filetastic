@@ -389,7 +389,16 @@ private struct Sidebar: View {
                                 .foregroundStyle(PT.muted)
                                 .padding(.horizontal, 8)
                         }
-                        ForEach(agentMatches) { SidebarRow(place: $0, customizable: .agent(agent)) }
+                        ForEach(agentMatches) { p in
+                            let worktrees = b.agentWorktrees[p.id] ?? []
+                            let open = b.expandedWorktreeProjects.contains(p.id)
+                            SidebarRow(place: p, customizable: .agent(agent), worktreeCount: worktrees.count, worktreesOpen: open)
+                            if open {
+                                ForEach(worktrees) { w in
+                                    SidebarRow(place: b.worktreePlace(w), customizable: .agent(agent), indent: 1, changes: w.changes)
+                                }
+                            }
+                        }
                     } else {
                         header(L("sidebar_favourites"))
                         ForEach(b.favourites) { SidebarRow(place: $0, customizable: .favourites) }
@@ -423,7 +432,14 @@ private struct Sidebar: View {
 
     /// Stedene i den rekkefølgen de står, papirkurven nederst.
     private var places: [Place] {
-        (showsAgent ? agentMatches : b.favourites + b.volumes) + [.trash]
+        (showsAgent ? agentPlaces : b.favourites + b.volumes) + [.trash]
+    }
+
+    /// Prosjektene og de utfoldede worktreene, i den rekkefølgen de står.
+    private var agentPlaces: [Place] {
+        agentMatches.flatMap { p in
+            [p] + (b.expandedWorktreeProjects.contains(p.id) ? (b.agentWorktrees[p.id] ?? []).map(b.worktreePlace) : [])
+        }
     }
 
     /// Prosjektene til kodeagenten som passer søket (navnet, aliaset eller mappenavnet).
@@ -493,6 +509,12 @@ private struct SidebarRow: View {
     /// Raden står under Favoritter eller prosjektene til en kodeagent: menyen kan gi den eget navn og symbol.
     var customizable: Customizable? = nil
     enum Customizable { case favourites, agent(Agent) }
+    /// Prosjekter med worktrees får en trekant som folder dem ut under prosjektet.
+    var worktreeCount = 0
+    var worktreesOpen = false
+    /// Innrykk (worktrees står ett nivå inn) og antall endringer som ikke er committet (en prikk når det er noen).
+    var indent = 0
+    var changes = 0
     @Environment(Browser.self) private var b
     @ViewState private var hover = false
     @ViewState private var dropTarget = false
@@ -509,7 +531,28 @@ private struct SidebarRow: View {
                 .foregroundStyle(PT.text)
                 .lineLimit(1)
                 .truncationMode(.middle)
+            if changes > 0 {
+                Circle().fill(PT.orange).frame(width: 6, height: 6).help(Lp("git_changes", changes))
+            }
             Spacer(minLength: 0)
+            if case .agent(let agent) = customizable { ActivityBadge(path: place.id, agent: agent) }
+            if worktreeCount > 0 {
+                Button {
+                    if worktreesOpen { b.expandedWorktreeProjects.remove(place.id) } else { b.expandedWorktreeProjects.insert(place.id) }
+                } label: {
+                    HStack(spacing: 2) {
+                        Text("\(worktreeCount)").font(.system(size: 10, weight: .semibold)).monospacedDigit()
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 9, weight: .bold))
+                            .rotationEffect(.degrees(worktreesOpen ? 90 : 0))
+                    }
+                    .foregroundStyle(PT.muted)
+                    .frame(height: 20)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(Lp("worktrees_count", worktreeCount))
+            }
             if place.ejectable {
                 Button {
                     b.eject(place)
@@ -520,7 +563,8 @@ private struct SidebarRow: View {
                 .help(L("eject"))
             }
         }
-        .padding(.horizontal, 8)
+        .padding(.leading, 8 + CGFloat(indent) * 16)
+        .padding(.trailing, 8)
         .frame(height: 28)
         .background(active || dropTarget ? PT.pressedBg : hover ? PT.link.opacity(0.1) : Color.clear)
         .pBorder(active || dropTarget ? PT.pressedBorder : Color.clear)
@@ -557,7 +601,19 @@ private struct SidebarRow: View {
         Divider()
         Button(L("menu_open_in_terminal")) { b.openInTerminal(place.url) }
         if b.tabbyApp != nil { Button(L("menu_open_in_tabby")) { b.openInTabby(place.url) } }
-        if let agent = b.agent { Button(L("menu_open_in_agent", agent.name)) { b.openInAgent(place.url) } }
+        if let agent = b.agent {
+            Button(L("menu_open_in_agent", agent.name)) { b.openInAgent(place.url) }
+            if agent.canResume, case .agent = customizable {
+                Menu(L("sessions_title")) {
+                    SessionMenuItems(agent: agent, folder: place.url, sessions: agent.sessions(in: place.url.standardizedFileURL.path))
+                }
+            }
+            if case .agent = customizable {
+                Menu(L("instr_button")) {
+                    InstructionMenuItems(agent: agent, folder: place.url, files: agent.instructionFiles(in: place.url.standardizedFileURL))
+                }
+            }
+        }
         if b.vscodeApp != nil { Button(L("menu_open_in_vscode")) { b.openInVSCode(place.url) } }
         if b.t3App != nil { Button(L("menu_open_in_t3")) { b.openInT3(place.url) } }
         Button(L("menu_reveal_in_finder")) { NSWorkspace.shared.open(place.url) }
@@ -570,6 +626,49 @@ private struct SidebarRow: View {
 
 // MARK: - Statuslinje
 
+/// Grenen, commits foran og bak, og hvor mange filer som er endret, når mappen ligger i et git-repo.
+private struct GitSummary: View {
+    let git: GitState
+    @Environment(Browser.self) private var b
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "arrow.triangle.branch").font(.system(size: 10))
+            Text(git.host + ":")
+            Text(git.branch).lineLimit(1).truncationMode(.middle).frame(maxWidth: 220, alignment: .leading).fixedSize()
+            if let a = git.ahead, a > 0 { Text("↑\(a)").monospacedDigit() }
+            if let n = git.behind, n > 0 { Text("↓\(n)").monospacedDigit() }
+            Text("·")
+            Text(git.count == 0 ? L("git_clean") : Lp("git_changes", git.count))
+                .foregroundStyle(git.count == 0 ? PT.muted : PT.orange)
+            if let op = git.operation {
+                Text("·")
+                Text(op.label).foregroundStyle(PT.red)
+            }
+            if b.gitPulling {
+                Spinner(size: 10)
+                Text(L("git_pulling"))
+            } else if git.canPull {
+                Button { b.pullGit() } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "arrow.down.circle").font(.system(size: 10, weight: .semibold))
+                        Text(L("git_pull_button", git.behind ?? 0))
+                    }
+                    .foregroundStyle(PT.link)
+                    .padding(.horizontal, 6)
+                    .frame(height: 18)
+                    .pBorder(PT.link.opacity(0.6))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(L("git_pull_help", git.behind ?? 0))
+            }
+        }
+        .help(L("git_summary_help", (git.root as NSString).abbreviatingWithTildeInPath))
+        .padding(.trailing, 8)
+    }
+}
+
 private struct StatusBar: View {
     @Environment(Browser.self) private var b
 
@@ -579,6 +678,7 @@ private struct StatusBar: View {
             HStack(spacing: 6) {
                 Text(b.dualTree ? L("dual_status") : summary)
                 Spacer()
+                if let git = b.git, !b.dualTree { GitSummary(git: git) }
                 if b.showHidden {
                     Image(systemName: "eye").font(.system(size: 10))
                     Text(L("status_hidden_shown"))

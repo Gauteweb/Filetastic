@@ -168,7 +168,7 @@ private struct SearchScopeBar: View {
 }
 
 /// Linjen over fillisten i en prosjektmappe for kodeagenten (ikke undermappene): knapper som åpner mappen
-/// i kodeagenten (Claude Code, Codex eller Mistral Vibe, valgt i Innstillinger), Visual Studio Code og T3 Code. Hver knapp vises bare når programmet er installert.
+/// i kodeagenten (Claude Code, Codex, Mistral Vibe eller Gemini CLI, valgt i Innstillinger), Visual Studio Code og T3 Code. Hver knapp vises bare når programmet er installert.
 private struct ProjectBar: View {
     @Environment(Browser.self) private var b
 
@@ -182,10 +182,14 @@ private struct ProjectBar: View {
     var body: some View {
         HStack(spacing: 8) {
             if let agent = b.agent {
-                ProjectButton(text: L("menu_open_in_agent", agent.name) + "  ⌥⌘K", icon: agent.icon,
-                              background: Color(nsColor: agent.color), foreground: .white) {
-                    b.openInAgent(b.url)
+                HStack(spacing: 1) {
+                    ProjectButton(text: L("menu_open_in_agent", agent.name) + "  ⌥⌘K", icon: agent.icon,
+                                  background: Color(nsColor: agent.color), foreground: .white) {
+                        b.openInAgent(b.url)
+                    }
+                    if agent.canResume { SessionsButton(agent: agent) }
                 }
+                InstructionsButton(agent: agent)
             }
             if b.vscodeApp != nil {
                 ProjectButton(text: L("menu_open_in_vscode"), icon: "chevron.left.forwardslash.chevron.right",
@@ -199,11 +203,143 @@ private struct ProjectBar: View {
                     b.openInT3(b.url)
                 }
             }
-            Spacer(minLength: 0)
+            Spacer(minLength: 8)
+            if let agent = b.agent, let e = AgentActivity.shared.entry(for: b.url.standardizedFileURL.path) {
+                HStack(spacing: 5) {
+                    ActivityBadge(path: b.url.standardizedFileURL.path, agent: agent)
+                    Text(ActivityBadge.text(e, agent)).lineLimit(1)
+                }
+                .font(.system(size: PF.small))
+                .foregroundStyle(PT.muted)
+                .padding(.trailing, 6)
+            }
+            WorktreeInfo()
         }
         .padding(.horizontal, 8)
         .frame(height: 34)
         .background(PT.topBar.opacity(0.35))
+    }
+}
+
+/// ▾ ved siden av agentknappen: de siste øktene i prosjektet, som kan fortsettes. Leses når mappen åpnes og
+/// når man går tilbake til appen.
+private struct SessionsButton: View {
+    let agent: Agent
+    @Environment(Browser.self) private var b
+    @ViewState private var sessions: [AgentSession] = []
+    @ViewState private var hover = false
+
+    var body: some View {
+        Menu {
+            Section(L("sessions_title")) {
+                SessionMenuItems(agent: agent, folder: b.url, sessions: sessions)
+            }
+        } label: {
+            Image(systemName: "chevron.down")
+                .font(.system(size: 10, weight: .bold))
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .foregroundStyle(.white)
+        .frame(width: 24, height: 24)
+        .background(Color(nsColor: agent.color).opacity(hover ? 0.85 : 1))
+        .contentShape(Rectangle())
+        .onHover { hover = $0 }
+        .help(L("sessions_help"))
+        .task(id: "\(agent.rawValue)|\(b.url.path)") { await load() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            Task { await load() }
+        }
+    }
+
+    private func load() async {
+        let folder = b.url.standardizedFileURL.path
+        let list = await Task.detached(priority: .utility) { agent.sessions(in: folder) }.value
+        if list != sessions { sessions = list }
+    }
+}
+
+/// «Instrukser ▾»: filene som styrer agenten i prosjektet (se Instructions.swift).
+private struct InstructionsButton: View {
+    /// Grønn som er lysere enn det grønne temaet, men mørk nok til hvit tekst (kontrast omtrent 5:1).
+    private static let green = Color(.sRGB, red: 0x2E / 255, green: 0x7D / 255, blue: 0x5B / 255)
+    let agent: Agent
+    @Environment(Browser.self) private var b
+    @ViewState private var files: [InstructionFile] = []
+    @ViewState private var hover = false
+
+    var body: some View {
+        Menu {
+            InstructionMenuItems(agent: agent, folder: b.url, files: files)
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "doc.text").font(.system(size: 12, weight: .semibold))
+                Text(L("instr_button")).font(.system(size: PF.small, weight: .semibold)).lineLimit(1)
+                Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold))
+            }
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .foregroundStyle(.white)
+        .padding(.horizontal, 10)
+        .frame(height: 24)
+        .background(Self.green.opacity(hover ? 0.85 : 1))
+        .contentShape(Rectangle())
+        .onHover { hover = $0 }
+        .help(L("instr_help", agent.name))
+        .task(id: "\(agent.rawValue)|\(b.url.path)") { await load() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            Task { await load() }
+        }
+    }
+
+    private func load() async {
+        let folder = b.url.standardizedFileURL
+        let list = await Task.detached(priority: .utility) { agent.instructionFiles(in: folder) }.value
+        if list != files { files = list }
+    }
+}
+
+/// Høyre side av knapperaden: i en worktree hvilket prosjekt og hvilken gren den hører til, med lenke tilbake;
+/// i et prosjekt med worktrees en meny med dem.
+private struct WorktreeInfo: View {
+    @Environment(Browser.self) private var b
+
+    var body: some View {
+        let here = b.url.standardizedFileURL.path
+        if let info = b.worktreeInfo(for: b.url) {
+            HStack(spacing: 6) {
+                Image(systemName: "arrow.triangle.branch").font(.system(size: 11))
+                Text(L("worktree_of", info.worktree.branch)).lineLimit(1).foregroundStyle(PT.muted)
+                Button { b.go(info.project.url) } label: {
+                    Text("← " + info.project.name).foregroundStyle(PT.link).lineLimit(1)
+                }
+                .buttonStyle(.plain)
+                .help(L("worktree_main_help", info.project.url.path))
+            }
+            .font(.system(size: PF.small))
+            .foregroundStyle(PT.muted)
+        } else if let list = b.agentWorktrees[here], !list.isEmpty {
+            Menu {
+                ForEach(list) { w in
+                    Button(w.changes > 0 ? "\(w.branch)  ·  \(Lp("git_changes", w.changes))" : w.branch) { b.go(w.url) }
+                }
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "arrow.triangle.branch").font(.system(size: 11))
+                    Text(Lp("worktrees_count", list.count)).lineLimit(1)
+                    Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold))
+                }
+                .font(.system(size: PF.small))
+            }
+            .menuStyle(.button)
+            .buttonStyle(.plain)
+            .menuIndicator(.hidden)
+            .foregroundStyle(PT.link)
+            .fixedSize()
+        }
     }
 }
 
@@ -371,6 +507,7 @@ private struct FileRow: View {
                 if item.isSymlink {
                     Image(systemName: "arrow.turn.up.right").font(.system(size: 9, weight: .bold)).foregroundStyle(PT.muted)
                 }
+                GitBadge(item: item, state: b.git)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             Text(formatDate(item.modified))
@@ -399,7 +536,7 @@ private struct FileRow: View {
         .frame(height: PF.rowHeight)
         .background(background)
         .pBorder(selected || dropTarget ? PT.pressedBorder : Color.clear)
-        .opacity(item.isHidden ? 0.6 : 1)
+        .opacity(dimming(item, b.git))
         .padding(.horizontal, 4)
         .contentShape(Rectangle())
         .onHover { hover = $0 }
@@ -469,6 +606,7 @@ private struct GridCell: View {
                 .frame(width: PF.gridIcon + 8, height: PF.gridIcon + 8)
                 .background(selected || dropTarget ? PT.pressedBg : Color.clear)
                 .pBorder(selected || dropTarget ? PT.pressedBorder : Color.clear)
+                .overlay(alignment: .bottomTrailing) { GitBadge(item: item, state: b.git).padding(3) }
             Text(item.name)
                 .font(.system(size: PF.listSmall, weight: selected ? .semibold : .regular))
                 .foregroundStyle(selected ? PT.fg : PT.text)
@@ -482,7 +620,7 @@ private struct GridCell: View {
         .padding(4)
         .frame(width: PF.gridCell, height: PF.gridCell + 12, alignment: .top)
         .background(hover && !selected ? PT.link.opacity(0.08) : Color.clear)
-        .opacity(item.isHidden ? 0.6 : 1)
+        .opacity(dimming(item, b.git))
         .contentShape(Rectangle())
         .onHover { hover = $0 }
         .onTapGesture { b.click(item) }
@@ -491,6 +629,12 @@ private struct GridCell: View {
         .contextMenu { ItemMenu(item: item) }
         .help(item.name)
     }
+}
+
+/// Hvor synlig en fil er: ignorert av git er mest dempet, skjult litt mindre, ellers helt synlig.
+func dimming(_ item: FileItem, _ git: GitState?) -> Double {
+    if git?.isIgnored(item.path) == true { return 0.4 }
+    return item.isHidden ? 0.6 : 1
 }
 
 /// Ikonet til en fil, eller et miniatyrbilde når [thumbnail] er sann og macOS kan lage et.
@@ -586,6 +730,10 @@ private struct FolderMenu: View {
             } label: {
                 if b.foldersFirst { Label(L("menu_folders_first"), systemImage: "checkmark") } else { Text(L("menu_folders_first")) }
             }
+        }
+        if let git = b.git, git.canPull, !b.gitPulling {
+            Divider()
+            Button(L("git_pull_button", git.behind ?? 0)) { b.pullGit() }
         }
         Divider()
         Button(L("menu_copy_path")) { b.copyPaths([]) }

@@ -63,9 +63,35 @@ final class Browser {
     /// Agenten [agentProjectList] hører til.
     private var agentProjectOwner: Agent?
     /// Prosjektene til kodeagenten som vises, med egne navn og symboler.
+    /// Worktreene til hvert prosjekt (etter prosjektets sti), med endringer som ikke er committet.
+    private(set) var agentWorktrees: [String: [Worktree]] = [:]
+
+    /// Prosjektet og worktreen [url] er, når det er en worktree av et av prosjektene.
+    func worktreeInfo(for url: URL) -> (project: Place, worktree: Worktree)? {
+        let path = url.standardizedFileURL.path
+        for (project, list) in agentWorktrees {
+            if let w = list.first(where: { $0.url.path == path }), let p = agentProjectList.first(where: { $0.id == project }) {
+                return (p, w)
+            }
+        }
+        return nil
+    }
+
     var agentProjects: [Place] {
         guard let agent, agent == agentProjectOwner else { return [] }
-        return agentProjectList.map { agent.customizations.apply($0) }
+        // Worktrees agenten har registrert som egne prosjekter, vises under prosjektet sitt i stedet
+        let worktreePaths = Set(agentWorktrees.values.joined().map(\.url.path))
+        return agentProjectList.filter { !worktreePaths.contains($0.id) }.map { agent.customizations.apply($0) }
+    }
+
+    /// Sidepanelplassen for en worktree: grennavnet og et grensymbol.
+    func worktreePlace(_ w: Worktree) -> Place {
+        Place(url: w.url, name: w.branch, icon: "arrow.triangle.branch")
+    }
+
+    /// Prosjektene der worktreene er foldet ut i sidepanelet. Huskes mellom oppstarter.
+    var expandedWorktreeProjects: Set<String> = Set(UserDefaults.standard.stringArray(forKey: "expanded_worktree_projects") ?? []) {
+        didSet { UserDefaults.standard.set(Array(expandedWorktreeProjects), forKey: "expanded_worktree_projects") }
     }
     /// Om sidepanelet viser prosjektene til kodeagenten i stedet for favoritter og steder (bare når en er installert).
     var sidebarShowsAgent: Bool { didSet { save(sidebarShowsAgent, "sidebar_shows_claude") } }
@@ -133,6 +159,15 @@ final class Browser {
     var gridColumns = 1
 
     @ObservationIgnored private var watcher: DirWatcher?
+    /// Git-statusen til repoet mappen ligger i (se Git.swift). nil utenfor et repo.
+    var git: GitState?
+    @ObservationIgnored var gitWatcher: RepoWatcher?
+    /// Rotmappen i repoet som overvåkes.
+    @ObservationIgnored var gitWatchedDir: String?
+    @ObservationIgnored var gitGeneration = 0
+    @ObservationIgnored var gitRefreshWork: DispatchWorkItem?
+    /// En pull er i gang.
+    var gitPulling = false
     @ObservationIgnored private lazy var search = FileSearch { [weak self] u in self?.searchUpdated(u) }
     @ObservationIgnored private var searchWork: DispatchWorkItem?
     @ObservationIgnored private var loadTask: Task<Void, Never>?
@@ -176,7 +211,17 @@ final class Browser {
         volumeObservers.append(NotificationCenter.default.addObserver(
             forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
         ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.reloadAgentProjects() }
+            MainActor.assumeIsolated {
+                self?.reloadAgentProjects()
+                self?.refreshGit()
+            }
+        })
+        volumeObservers.append(NotificationCenter.default.addObserver(
+            forName: NSApplication.didChangeOcclusionStateNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                if NSApp.occlusionState.contains(.visible) { self?.refreshGit() }
+            }
         })
         volumeObservers.append(NotificationCenter.default.addObserver(
             forName: AgentSettings.changed, object: nil, queue: .main
@@ -184,6 +229,7 @@ final class Browser {
             MainActor.assumeIsolated { self?.reloadAgentProjects() }
         })
         reloadAgentProjects()
+        AgentActivity.shared.start()
     }
 
     deinit {
@@ -204,6 +250,14 @@ final class Browser {
         }
         Task.detached(priority: .utility) {
             let list = agent.projects()
+            var found: [String: [Worktree]] = [:]
+            for p in list {
+                var w = Git.worktrees(of: p.id)
+                guard !w.isEmpty else { continue }
+                for i in w.indices { w[i].changes = Git.status(root: w[i].url.path)?.count ?? 0 }
+                found[p.id] = w
+            }
+            let worktrees = found
             await MainActor.run { [weak self] in
                 // En annen agent kan ha blitt valgt mens listen ble lest
                 guard let self, self.agent == agent else { return }
@@ -211,7 +265,9 @@ final class Browser {
                     self.agentProjectList = list
                     self.agentProjectOwner = agent
                 }
-                let paths = Set(list.map(\.id))
+                if self.agentWorktrees != worktrees { self.agentWorktrees = worktrees }
+                // Worktreene regnes som prosjekter (farget mappe og knappene over fillisten)
+                let paths = Set(list.map(\.id)).union(worktrees.values.joined().map(\.url.path))
                 let folders = AgentFolders.shared
                 if folders.agent != agent { folders.agent = agent }
                 if folders.paths != paths { folders.paths = paths }
@@ -350,9 +406,11 @@ final class Browser {
             case .success(let list):
                 loadError = nil
                 items = list
+                refreshGit()
             case .failure(let e):
                 items = []
                 loadError = LoadError(e)
+                refreshGit()
             }
             if keepSelection {
                 let paths = Set(visible.map(\.path))
@@ -612,6 +670,11 @@ final class Browser {
 
     /// Mapper åpnes i Filetastic, filer og programmer med standardprogrammet.
     func open(_ list: [FileItem]) {
+        // Ett bilde vises i bildeviseren, der man kan bla i de andre bildene i mappen
+        if list.count == 1, let item = list.first, !item.isFolder, ImageViewer.isImage(item.url) {
+            ImageViewer.show(item, among: visible, in: self)
+            return
+        }
         var folder: FileItem?
         for item in list {
             if item.isFolder {
@@ -741,18 +804,30 @@ final class Browser {
     /// Vi lager et lite .command-skript som terminalen kjører (Terminal krever da ingen automasjonstillatelse, og Tabby
     /// kjører .command-filer gitt på kommandolinjen uten å spørre). Skriptet sletter seg selv, og når agenten avsluttes
     /// står skallet igjen i mappen.
-    func openInAgent(_ folder: URL) {
+    /// Med [prompt] får agenten den som første beskjed (når agenten kan det; ellers legges den på utklippstavlen).
+    /// [arguments] gis til agenten som de er (som `--resume <id>`).
+    func openInAgent(_ folder: URL, prompt: String? = nil, arguments: [String] = []) {
         guard let agent, let cli = agent.cliPath else { return }
         let tabby = tabbyApp
         let terminal = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.Terminal")
         guard tabby != nil || terminal != nil else { return }
         func quote(_ s: String) -> String { "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'" }
+        var args = arguments
+        if let prompt {
+            if let a = agent.promptArguments(prompt) {
+                args += a
+            } else {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(prompt, forType: .string)
+                ui.toast(L("agent_prompt_copied"))
+            }
+        }
         let script = """
         #!/bin/sh
         rm -f -- "$0"
         cd \(quote(folder.path)) || exit 1
         clear
-        \(quote(cli))
+        \(([cli] + args).map(quote).joined(separator: " "))
         exec "${SHELL:-/bin/zsh}" -l
 
         """
@@ -995,7 +1070,25 @@ final class Browser {
                 let v = (try? $0.resourceValues(forKeys: [.volumeIdentifierKey]))?.volumeIdentifier as? NSObject
                 return v != nil && v == destVolume
             }
-            self.transfer(urls, to: dest, move: sameVolume && !copyKey)
+            let move = sameVolume && !copyKey
+            // Mapper i et git-repo flyttes bare etter at brukeren har bekreftet: et slipp på feil mappe kan ellers
+            // flytte hele kildekoden uten at man merker det.
+            if move, self.needsMoveConfirmation(urls, to: dest) {
+                self.presentConfirmMove(urls, to: dest)
+            } else {
+                self.transfer(urls, to: dest, move: move)
+            }
+        }
+    }
+
+    /// Om et slipp flytter minst én mappe som ligger i et git-repo (til et annet sted enn der den ligger).
+    private func needsMoveConfirmation(_ urls: [URL], to dest: URL) -> Bool {
+        let destPath = dest.standardizedFileURL.path
+        return urls.contains { u in
+            let s = u.standardizedFileURL
+            guard s.deletingLastPathComponent().path != destPath, !destPath.hasPrefix(s.path + "/") else { return false }
+            let isDir = (try? s.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory ?? false
+            return isDir && Git.root(of: s.path) != nil
         }
     }
 
@@ -1105,6 +1198,7 @@ final class PlaceCustomizations {
     static let claude = PlaceCustomizations(key: "claude_project")
     static let codex = PlaceCustomizations(key: "codex_project")
     static let vibe = PlaceCustomizations(key: "vibe_project")
+    static let gemini = PlaceCustomizations(key: "gemini_project")
 
     @ObservationIgnored private let key: String
     private(set) var names: [String: String] { didSet { UserDefaults.standard.set(names, forKey: key + "_names") } }
