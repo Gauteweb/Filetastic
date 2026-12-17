@@ -9,12 +9,12 @@ Five colour themes (green by default) with sharp corners and thin borders, and a
 background image. The interface is in Norwegian (Bokmål) when macOS uses Norwegian, and in English
 otherwise.
 
-![Filetastic in a Claude Code project: favourites and locations on the left, orange project folders and the Open in Claude Code and Open in Visual Studio Code buttons above the file list](docs/Filetastic.jpg)
+![Filetastic in a Claude Code project: projects in the sidebar with a dot for the one where Claude Code is working, orange project folders, git status in the file list and status bar, and the Open in Claude Code, Instructions, Open in VS Code and Open in T3 Code buttons above the file list](docs/Filetastic.png)
 
 With two trees side by side (⌘3), you move or copy files by dragging them across or with the buttons
 in the middle:
 
-![Filetastic with two folder trees side by side and Move and Copy buttons between them](docs/Filetastic-two-trees.jpg)
+![Filetastic with two folder trees side by side, git status in the left tree, and Move, Copy and Path buttons between them](docs/Filetastic-two-trees.png)
 
 ## Install with Homebrew
 
@@ -89,6 +89,8 @@ Filetastic helps you find and open your projects in one of four coding agents:
 agent at a time: choose which in **Settings** (⌘,). Claude Code is the default; agents that are not
 installed can't be chosen, and if the one you chose is missing, Filetastic uses the first one that is
 installed.
+
+![The Settings dialog: coding agent and Full Disk Access on the left, theme, background image and text size on the right](docs/Settings.png)
 
 > **Note:** Codex and Gemini CLI support has not been tested with real installations yet, only with
 > files in the format they are documented to use. Claude Code and Mistral Vibe have been tested.
