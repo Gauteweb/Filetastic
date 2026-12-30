@@ -459,6 +459,9 @@ private struct WindowConfigurator: NSViewRepresentable {
                 view.cacheDisplay(in: view.bounds, to: rep)
                 try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: out))
                 print("NSApp:", type(of: NSApp!))
+                let times = AIMonitor.shared.samples.map(\.time)
+                print("AI Monitor:", times.count, "målinger, lengste opphold", zip(times.dropFirst(), times).map { $0.timeIntervalSince($1) }.max() ?? 0,
+                      "s, synlig:", NSApp.occlusionState.contains(.visible))
                 NSApp.terminate(nil)
             }
         }

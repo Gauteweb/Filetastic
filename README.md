@@ -137,7 +137,7 @@ Below, *the agent* means the one chosen in Settings.
   with how long they have run, their CPU and memory (including the builds, tests and MCP servers they
   start), and when the repo was last pushed, pulled and committed. Click a project to go to it. Push
   and pull times come from git's local log, so they only cover this Mac. Nothing is sent anywhere, and
-  Filetastic only measures while the panel is visible.
+  Filetastic only measures while the panel is on (also when the window is behind others).
 - **Worktrees under their project.** A project with git worktrees gets a count and an arrow in the
   sidebar that shows its worktrees, named after their branch, with a dot when they have uncommitted
   changes. Worktrees the agent lists as projects of their own are moved under their project. In a

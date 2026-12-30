@@ -90,8 +90,8 @@ struct ProcessKey: Hashable, Sendable {
     let started: Date
 }
 
-/// Måler CPU og minne for kodeagentene og editorene hvert andre sekund, men bare mens AI Monitor-panelet vises i et
-/// vindu som synes. Felles for alle vinduene.
+/// Måler CPU og minne for kodeagentene og editorene hvert andre sekund så lenge AI Monitor-panelet er slått på i et
+/// vindu, også når vinduet er dekket, minimert eller skjult, så grafene ikke får hull. Felles for alle vinduene.
 @MainActor @Observable
 final class AIMonitor {
     static let shared = AIMonitor()
@@ -106,7 +106,7 @@ final class AIMonitor {
     nonisolated static let interval: TimeInterval = 2
     /// Så langt tilbake grafene går.
     nonisolated static let span: TimeInterval = 5 * 60
-    /// Er det lengre mellom to målinger, har målingen stått stille (panelet var skjult), og linjen brytes.
+    /// Er det lengre mellom to målinger, har målingen stått stille (panelet var skjult, eller Macen sov), og linjen brytes.
     nonisolated static let gap: TimeInterval = 10
 
     private(set) var samples: [Sample] = []
@@ -119,23 +119,25 @@ final class AIMonitor {
     @ObservationIgnored private var running = false
     @ObservationIgnored private var previous: ProcessScan?
 
-    private init() {
-        NotificationCenter.default.addObserver(forName: NSApplication.didChangeOcclusionStateNotification, object: nil, queue: .main) { _ in
-            MainActor.assumeIsolated { AIMonitor.shared.update() }
-        }
-    }
+    /// Holder App Nap unna mens det måles: ellers sinker macOS timeren når ingen vinduer synes. Hindrer ikke dvale.
+    @ObservationIgnored private var activity: NSObjectProtocol?
+
+    private init() {}
 
     /// Et panel vises eller skjules.
     func show(_ viewer: UUID) { viewers.insert(viewer); update() }
     func hide(_ viewer: UUID) { viewers.remove(viewer); update() }
 
     private func update() {
-        guard !viewers.isEmpty, Self.windowsVisible else {
+        guard !viewers.isEmpty else {
             timer?.invalidate()
             timer = nil
+            activity.map(ProcessInfo.processInfo.endActivity)
+            activity = nil
             return
         }
         guard timer == nil else { return }
+        activity = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep, reason: "AI Monitor")
         scan()
         let t = Timer(timeInterval: Self.interval, repeats: true) { _ in
             MainActor.assumeIsolated { AIMonitor.shared.scan() }
@@ -144,14 +146,6 @@ final class AIMonitor {
         // .common: også mens en meny er åpen eller det rulles
         RunLoop.main.add(t, forMode: .common)
         timer = t
-    }
-
-    private static var windowsVisible: Bool {
-        #if DEBUG
-        // Et testbilde tas gjerne med vinduet bak andre vinduer
-        if ProcessInfo.processInfo.environment["FILETASTIC_SNAPSHOT"] != nil { return true }
-        #endif
-        return NSApp.occlusionState.contains(.visible)
     }
 
     private func scan() {
