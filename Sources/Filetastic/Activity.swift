@@ -248,10 +248,15 @@ struct ActivityBadge: View {
 
     var body: some View {
         if let e = AgentActivity.shared.entry(for: path) {
-            Image(systemName: e.state == .working ? "circle.fill" : "circle")
-                .font(.system(size: 8, weight: .bold))
-                .foregroundStyle(Color(nsColor: agent.color))
-                .symbolEffect(.pulse, isActive: e.state == .working)
+            Group {
+                if e.state == .working {
+                    PulsingDot(color: agent.color).frame(width: 9, height: 9)
+                } else {
+                    Image(systemName: "circle")
+                        .font(.system(size: 8, weight: .bold))
+                        .foregroundStyle(Color(nsColor: agent.color))
+                }
+            }
                 .help(ActivityBadge.text(e, agent))
                 .accessibilityLabel(ActivityBadge.text(e, agent))
         }
@@ -260,5 +265,47 @@ struct ActivityBadge: View {
     static func text(_ e: AgentActivity.Entry, _ agent: Agent) -> String {
         let base = L(e.state == .working ? "activity_working" : "activity_waiting", agent.name)
         return e.count > 1 ? base + " · " + Lp("activity_sessions", e.count) : base
+    }
+}
+
+/// En prikk som pulserer. Animasjonen går i Core Animation, utenfor appen: `symbolEffect(.pulse)` tegner den på nytt i
+/// appen for hvert bilde, så lenge agenten jobber.
+private struct PulsingDot: NSViewRepresentable {
+    let color: NSColor
+
+    func makeNSView(context: Context) -> DotView { DotView() }
+    func updateNSView(_ view: DotView, context: Context) { view.color = color }
+
+    final class DotView: NSView {
+        var color = NSColor.clear { didSet { if color != oldValue { needsDisplay = true } } }
+
+        override init(frame: NSRect) {
+            super.init(frame: frame)
+            wantsLayer = true
+        }
+
+        required init?(coder: NSCoder) { nil }
+
+        override func draw(_ dirtyRect: NSRect) {
+            color.setFill()
+            NSBezierPath(ovalIn: bounds).fill()
+        }
+
+        /// Klikk går til raden under.
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            guard window != nil, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+            let pulse = CABasicAnimation(keyPath: "opacity")
+            pulse.fromValue = 1
+            pulse.toValue = 0.35
+            pulse.duration = 0.9
+            pulse.autoreverses = true
+            pulse.repeatCount = .infinity
+            pulse.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            pulse.isRemovedOnCompletion = false
+            layer?.add(pulse, forKey: "pulse")
+        }
     }
 }

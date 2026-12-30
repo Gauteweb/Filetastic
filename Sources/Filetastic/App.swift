@@ -420,7 +420,7 @@ private struct WindowConfigurator: NSViewRepresentable {
 
     #if DEBUG
     /// Bare for utvikling: FILETASTIC_SNAPSHOT=fil.png lagrer et bilde av vinduet etter oppstart
-    /// (FILETASTIC_GO=sti, FILETASTIC_THEME=tema, FILETASTIC_GRID=1, FILETASTIC_DUAL=1, FILETASTIC_MONITOR=1, FILETASTIC_SIDEBAR=agent|nav og FILETASTIC_AGENT=claude|codex|vibe|gemini velger hva som vises, FILETASTIC_WINDOW=1200x1000 størrelsen, FILETASTIC_PULL=1 trykker på pull-knappen, FILETASTIC_WAIT=sekunder venter lenger før bildet tas, FILETASTIC_AGENT_HOME=mappe leser agentøktene derfra;
+    /// (FILETASTIC_GO=sti, FILETASTIC_THEME=tema, FILETASTIC_GRID=1, FILETASTIC_DUAL=1, FILETASTIC_MONITOR=1, FILETASTIC_SIDEBAR=agent|nav og FILETASTIC_AGENT=claude|codex|vibe|gemini velger hva som vises, FILETASTIC_WINDOW=1200x1000 størrelsen, FILETASTIC_PULL=1 trykker på pull-knappen, FILETASTIC_WAIT=sekunder venter lenger før bildet tas, FILETASTIC_FRONT=x legger vinduet synlig foran de andre, FILETASTIC_AGENT_HOME=mappe leser agentøktene derfra;
     /// FILETASTIC_DUAL_LEFT og _RIGHT=«rot|utfoldede mapper|valgte», kommaseparert, styrer de to trærne).
     private func debugSnapshot(_ w: NSWindow, _ b: Browser) {
         let env = ProcessInfo.processInfo.environment
@@ -428,6 +428,12 @@ private struct WindowConfigurator: NSViewRepresentable {
         if let t = env["FILETASTIC_THEME"] { ThemeManager.shared.theme = AppTheme.from(t) }
         if let size = env["FILETASTIC_WINDOW"]?.split(separator: "x").compactMap({ Double($0) }), size.count == 2 {
             w.setContentSize(NSSize(width: size[0], height: size[1]))
+        }
+        if let x = env["FILETASTIC_FRONT"].flatMap(Double.init) {
+            // Synlig foran de andre vinduene uten å ta fokus, så tegningen kan måles
+            w.level = .floating
+            w.setFrameOrigin(NSPoint(x: x, y: 60))
+            w.orderFrontRegardless()
         }
         if let p = env["FILETASTIC_GO"] { b.goTo(address: p) }
         if env["FILETASTIC_GRID"] != nil { b.viewMode = .grid }
