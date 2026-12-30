@@ -1,6 +1,6 @@
 # Filetastic
 
-A file explorer for macOS with a browser-style address bar and a single button for showing hidden
+An advanced file explorer for macOS with a browser-style address bar and a single button for showing hidden
 files. If you work with Claude Code, Codex, Mistral Vibe or Gemini CLI, Filetastic has features you won't find in
 Finder: it lists your projects, marks every folder in them in the agent's colour, and opens a project
 in the agent or in Visual Studio Code with one click (see [Coding agents](#coding-agents)).
@@ -131,6 +131,13 @@ Below, *the agent* means the one chosen in Settings.
   quiet for 30 seconds); the bar above the file list says the same. Filetastic looks for the agent's
   processes and the folder they run in every three seconds while one of its windows is visible, also
   when another app (like the terminal the agent runs in) is in front.
+- **AI Monitor panel.** The AI Monitor button at the right end of the top bar (⌥⌘I) shows a panel with
+  CPU and memory for the last five minutes for Claude Code, Codex, Mistral Vibe, Gemini CLI, the
+  Claude app, VS Code and T3 Code, whichever are running. Below are the running sessions by project,
+  with how long they have run, their CPU and memory (including the builds, tests and MCP servers they
+  start), and when the repo was last pushed, pulled and committed. Click a project to go to it. Push
+  and pull times come from git's local log, so they only cover this Mac. Nothing is sent anywhere, and
+  Filetastic only measures while the panel is visible.
 - **Worktrees under their project.** A project with git worktrees gets a count and an arrow in the
   sidebar that shows its worktrees, named after their branch, with a dot when they have uncommitted
   changes. Worktrees the agent lists as projects of their own are moved under their project. In a

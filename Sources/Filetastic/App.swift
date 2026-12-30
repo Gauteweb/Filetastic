@@ -59,7 +59,6 @@ struct FiletasticApp: App {
     var body: some Scene {
         WindowGroup(L("app_name"), id: "main") {
             WindowRoot()
-                .frame(minWidth: 640, minHeight: 400)
         }
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1100, height: 720)
@@ -213,6 +212,8 @@ struct AppCommands: Commands {
             Button(L("menu_folders_first")) { run { $0.foldersFirst.toggle() } }
             Button(L("menu_toggle_sidebar")) { run { $0.showSidebar.toggle() } }
                 .keyboardShortcut("s", modifiers: [.command, .option])
+            Button(L("menu_toggle_monitor")) { run { $0.showMonitor.toggle() } }
+                .keyboardShortcut("i", modifiers: [.command, .option])
             Divider()
             Button(L("menu_filter")) { run { $0.focusFilter() } }
                 .keyboardShortcut("f")
@@ -289,6 +290,8 @@ struct RootView: View {
             dialogs
             toast
         }
+        // AI Monitor-panelet trenger plass ved siden av fillisten; et smalere vindu gjøres bredere
+        .frame(minWidth: b.showMonitor && !b.dualTree ? 760 + MonitorPanel.width : 680, minHeight: 400)
         .preferredColorScheme(PT.c.light ? .light : .dark)
         .tint(PT.link)
         .navigationTitle(title)
@@ -417,7 +420,7 @@ private struct WindowConfigurator: NSViewRepresentable {
 
     #if DEBUG
     /// Bare for utvikling: FILETASTIC_SNAPSHOT=fil.png lagrer et bilde av vinduet etter oppstart
-    /// (FILETASTIC_GO=sti, FILETASTIC_THEME=tema, FILETASTIC_GRID=1, FILETASTIC_DUAL=1, FILETASTIC_SIDEBAR=agent|nav og FILETASTIC_AGENT=claude|codex|vibe|gemini velger hva som vises, FILETASTIC_WINDOW=1200x1000 størrelsen, FILETASTIC_PULL=1 trykker på pull-knappen, FILETASTIC_AGENT_HOME=mappe leser agentøktene derfra;
+    /// (FILETASTIC_GO=sti, FILETASTIC_THEME=tema, FILETASTIC_GRID=1, FILETASTIC_DUAL=1, FILETASTIC_MONITOR=1, FILETASTIC_SIDEBAR=agent|nav og FILETASTIC_AGENT=claude|codex|vibe|gemini velger hva som vises, FILETASTIC_WINDOW=1200x1000 størrelsen, FILETASTIC_PULL=1 trykker på pull-knappen, FILETASTIC_WAIT=sekunder venter lenger før bildet tas, FILETASTIC_AGENT_HOME=mappe leser agentøktene derfra;
     /// FILETASTIC_DUAL_LEFT og _RIGHT=«rot|utfoldede mapper|valgte», kommaseparert, styrer de to trærne).
     private func debugSnapshot(_ w: NSWindow, _ b: Browser) {
         let env = ProcessInfo.processInfo.environment
@@ -428,6 +431,7 @@ private struct WindowConfigurator: NSViewRepresentable {
         }
         if let p = env["FILETASTIC_GO"] { b.goTo(address: p) }
         if env["FILETASTIC_GRID"] != nil { b.viewMode = .grid }
+        if let v = env["FILETASTIC_MONITOR"] { b.showMonitor = v != "0" }
         if env["FILETASTIC_HIDDEN"] != nil { b.showHidden = true }
         if env["FILETASTIC_DUAL"] != nil { b.dualTree = true }
         if let v = env["FILETASTIC_AGENT"], let a = Agent(rawValue: v) { AgentSettings.shared.preferred = a }
@@ -441,7 +445,7 @@ private struct WindowConfigurator: NSViewRepresentable {
             if env["FILETASTIC_DIALOG"] == "settings" { b.ui.present(SettingsDialog()) }
             if env["FILETASTIC_DIALOG"] == "image", let i = b.visible.first(where: { ImageViewer.isImage($0.url) }) { b.open([i]) }
             if env["FILETASTIC_PULL"] != nil { b.pullGit() }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + (Double(env["FILETASTIC_WAIT"] ?? "") ?? 1.5)) {
                 // FILETASTIC_SCALE=2 gir skarpe bilder også på en skjerm som ikke er Retina
                 let scale = CGFloat(Double(env["FILETASTIC_SCALE"] ?? "") ?? 0)
                 guard let view = w.contentView?.superview ?? w.contentView,

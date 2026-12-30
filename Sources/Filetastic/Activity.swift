@@ -108,25 +108,32 @@ enum AgentProcesses {
 
     /// Agentprosessene til brukeren og mappen de står i.
     nonisolated static func running() -> [(Agent, String)] {
-        let count = proc_listallpids(nil, 0)
-        guard count > 0 else { return [] }
-        var pids = [pid_t](repeating: 0, count: Int(count) + 64)
-        let n = proc_listallpids(&pids, Int32(pids.count * MemoryLayout<pid_t>.size))
-        guard n > 0 else { return [] }
         let me = getpid()
         var result: [(Agent, String)] = []
-        for pid in pids.prefix(Int(n)) where pid > 0 && pid != me {
+        for pid in allPids() where pid != me {
             guard let agent = identify(pid), let cwd = cwd(of: pid), cwd != "/" else { continue }
             result.append((agent, URL(fileURLWithPath: cwd).standardizedFileURL.path))
         }
         return result
     }
 
-    /// Hvilken agent prosessen er, ut fra programmet og (for node og python) argumentene.
-    private nonisolated static func identify(_ pid: pid_t) -> Agent? {
+    nonisolated static func allPids() -> [pid_t] {
+        let count = proc_listallpids(nil, 0)
+        guard count > 0 else { return [] }
+        var pids = [pid_t](repeating: 0, count: Int(count) + 64)
+        let n = proc_listallpids(&pids, Int32(pids.count * MemoryLayout<pid_t>.size))
+        return pids.prefix(Int(max(n, 0))).filter { $0 > 0 }
+    }
+
+    /// Stien til programmet.
+    nonisolated static func path(of pid: pid_t) -> String? {
         var buf = [CChar](repeating: 0, count: Int(MAXPATHLEN) * 4)
-        guard proc_pidpath(pid, &buf, UInt32(buf.count)) > 0 else { return nil }
-        let path = String(cString: buf)
+        return proc_pidpath(pid, &buf, UInt32(buf.count)) > 0 ? String(cString: buf) : nil
+    }
+
+    /// Hvilken agent prosessen er, ut fra programmet og (for node og python) argumentene.
+    nonisolated static func identify(_ pid: pid_t) -> Agent? {
+        guard let path = path(of: pid) else { return nil }
         // Appene (Claude, Codex …) har egne prosesser som ikke er kommandolinjeagenten
         if path.contains(".app/Contents/") && !path.hasSuffix("/Resources/codex") { return nil }
         let name = (path as NSString).lastPathComponent
@@ -146,7 +153,7 @@ enum AgentProcesses {
     }
 
     /// Mappen prosessen står i. nil for prosesser som ikke er brukerens egne.
-    private nonisolated static func cwd(of pid: pid_t) -> String? {
+    nonisolated static func cwd(of pid: pid_t) -> String? {
         var info = proc_vnodepathinfo()
         let size = Int32(MemoryLayout<proc_vnodepathinfo>.size)
         guard proc_pidinfo(pid, PROC_PIDVNODEPATHINFO, 0, &info, size) == size else { return nil }
@@ -157,7 +164,7 @@ enum AgentProcesses {
     }
 
     /// Argumentene prosessen ble startet med (KERN_PROCARGS2: antall, programstien, så argumentene).
-    private nonisolated static func arguments(of pid: pid_t) -> [String] {
+    nonisolated static func arguments(of pid: pid_t) -> [String] {
         var mib: [Int32] = [CTL_KERN, KERN_PROCARGS2, pid]
         var size = 0
         guard sysctl(&mib, 3, nil, &size, nil, 0) == 0, size > MemoryLayout<Int32>.size else { return [] }

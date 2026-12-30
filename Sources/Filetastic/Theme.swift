@@ -338,7 +338,9 @@ struct Spinner: View {
 
 /// Ikonknapp i toppfeltet. [active] gir knappen «trykket inn»-utseendet (brukes for av/på-knapper).
 struct TopIconButton: View {
-    let icon: String
+    var icon = ""
+    /// Et malbilde i stedet for et systemsymbol.
+    var image: NSImage? = nil
     let help: String
     var enabled = true
     var active = false
@@ -346,7 +348,7 @@ struct TopIconButton: View {
 
     var body: some View {
         Button(action: action) {
-            Image(systemName: icon)
+            (image.map { Image(nsImage: $0).renderingMode(.template) } ?? Image(systemName: icon))
                 .font(.system(size: 16))
                 .foregroundStyle(active ? PT.navActive : PT.topBarText)
                 .frame(width: 34, height: 32)

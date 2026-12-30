@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// Hovedvinduet: toppfelt med adresselinje, sidepanel, fillisten og statuslinjen nederst.
+/// Hovedvinduet: toppfelt med adresselinje, sidepanel, fillisten, AI Monitor-panelet og statuslinjen nederst.
 struct MainView: View {
     @Environment(Browser.self) private var b
 
@@ -16,6 +16,9 @@ struct MainView: View {
                         Sidebar()
                     }
                     ContentArea()
+                    if b.showMonitor {
+                        MonitorPanel()
+                    }
                 }
             }
             StatusBar()
@@ -85,6 +88,12 @@ private struct TopBar: View {
                 }
                 TopIconButton(icon: "gearshape.fill", help: L("settings_title") + " (⌘,)") {
                     b.ui.present(SettingsDialog())
+                }
+                if !b.dualTree {
+                    TopIconButton(image: aiMonitorIcon, help: L("menu_toggle_monitor") + " (⌥⌘I)", active: b.showMonitor) {
+                        b.showMonitor.toggle()
+                    }
+                    .padding(.leading, 4)
                 }
             }
             .padding(.horizontal, 8)

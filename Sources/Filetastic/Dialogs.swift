@@ -536,6 +536,7 @@ struct ShortcutsDialog: View {
                 ("⌘R", L("menu_refresh")),
                 ("⇧⌘.", L("menu_toggle_hidden")),
                 ("⌥⌘S", L("menu_toggle_sidebar")),
+                ("⌥⌘I", L("menu_toggle_monitor")),
                 ("⌘Z / ⇧⌘Z", L("sc_undo")),
                 ("⇥ / ⇧⇥", L("sc_tab_areas")),
                 ("⌘?", L("menu_shortcuts")),

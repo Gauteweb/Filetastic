@@ -142,6 +142,8 @@ final class Browser {
     /// ikke virker på filer som ikke vises.
     var dualTree = false { didSet { if dualTree { selection = [] } } }
     var showSidebar: Bool { didSet { save(showSidebar, "show_sidebar") } }
+    /// AI Monitor-panelet til høyre.
+    var showMonitor: Bool { didSet { save(showMonitor, "show_monitor") } }
     /// Stiene til favorittene i sidepanelet, i rekkefølge. Felles for alle vinduene.
     private var favouritePaths: [String] {
         get { Favourites.shared.paths }
@@ -189,6 +191,7 @@ final class Browser {
         showHidden = d.bool(forKey: "show_hidden")
         viewMode = ViewMode(rawValue: d.string(forKey: "view_mode") ?? "") ?? .list
         showSidebar = d.object(forKey: "show_sidebar") as? Bool ?? true
+        showMonitor = d.bool(forKey: "show_monitor")
         sidebarShowsAgent = d.bool(forKey: "sidebar_shows_claude")
 
         var first = FileManager.default.homeDirectoryForCurrentUser
@@ -729,7 +732,7 @@ final class Browser {
 
     /// T3 Code-appen, om den er installert.
     var t3App: URL? { NSWorkspace.shared.urlForApplication(withBundleIdentifier: Self.t3BundleID) }
-    private static let t3BundleID = "com.t3tools.t3code"
+    nonisolated static let t3BundleID = "com.t3tools.t3code"
 
     /// Åpner [folder] som et prosjekt i T3 Code (beta). T3 Code tar ikke imot mapper som dokumenter, så vi bruker
     /// kommandolinjen («t3 app <mappe>»), som bare virker når appen kjører. Kjører den ikke, starter vi den og prøver
