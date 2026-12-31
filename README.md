@@ -9,7 +9,7 @@ Five colour themes (green by default) with sharp corners and thin borders, and a
 background image. The interface is in Norwegian (Bokmål) when macOS uses Norwegian, and in English
 otherwise.
 
-![Filetastic in a Claude Code project: projects in the sidebar with a dot for the one where Claude Code is working, orange project folders, git status in the file list and status bar, and the Open in Claude Code, Instructions, Open in VS Code and Open in T3 Code buttons above the file list](docs/Filetastic.png)
+![Filetastic in a Claude Code project: favourites and locations in the sidebar, orange project folders, the Open in Claude Code, Instructions, Open in VS Code and Open in T3 Code buttons above the file list with a ring showing that Claude Code is waiting, git status in the file list and status bar, and the AI Monitor panel on the right with CPU and memory graphs and the running sessions](docs/Filetastic.png)
 
 With two trees side by side (⌘3), you move or copy files by dragging them across or with the buttons
 in the middle:
